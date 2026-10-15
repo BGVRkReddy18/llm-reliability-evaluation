@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment
+.env
+
+# Database
+data/*.db
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Reports (generated)
+reports/*.json
+
+# pytest
+.pytest_cache/
+
+# mypy
+.mypy_cache/
+
+# macOS metadata
+__MACOSX/
+._*
+
+# Preserve the example environment file
+!.env.example
