@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
+from collections import Counter
 from typing import Any
 
 from app.schemas import (
@@ -178,6 +180,107 @@ def _check_schema_compliance(response: str, schema: dict[str, Any] | None) -> Ch
     )
 
 
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "a an the and or but if of to in on at by for with from as is are was were be been "
+    "being it its this that these those i you he she we they them his her our your their "
+    "do does did not no yes can could would should will shall may might must have has had "
+    "about into over under than then there here what which who whom whose when where why how "
+    "so such very just also only any all some more most other".split()
+)
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN_RE.findall(text.lower())
+
+
+def _content_tokens(text: str) -> list[str]:
+    return [t for t in _tokens(text) if t not in _STOPWORDS and len(t) > 2]
+
+
+def _check_regex(response: str, patterns: list[str]) -> CheckResult:
+    """Every regex pattern must match somewhere in the response."""
+    missing: list[str] = []
+    for pat in patterns:
+        try:
+            if not re.search(pat, response or "", flags=re.IGNORECASE | re.MULTILINE):
+                missing.append(pat)
+        except re.error as exc:
+            return CheckResult(
+                check=CheckType.REGEX, passed=False, detail=f"Invalid regex {pat!r}: {exc}"
+            )
+    passed = not missing
+    return CheckResult(
+        check=CheckType.REGEX,
+        passed=passed,
+        detail="" if passed else f"Patterns not matched: {missing}",
+    )
+
+
+def _check_similarity(response: str, reference: str | None, threshold: float) -> CheckResult:
+    """Token-level F1 overlap between the response and a reference answer.
+
+    Same normalisation as the SQuAD metric.  Rewordings that keep the key
+    terms score high; answers that share only filler words score low.  It is
+    lexical, not semantic: synonyms are not recognised.
+    """
+    if not reference:
+        return CheckResult(
+            check=CheckType.SIMILARITY,
+            passed=False,
+            detail="No expected_response to compare against.",
+        )
+    resp_toks = _content_tokens(response or "") or _tokens(response or "")
+    ref_toks = _content_tokens(reference) or _tokens(reference)
+    common = sum((Counter(resp_toks) & Counter(ref_toks)).values())
+    if not resp_toks or not ref_toks or common == 0:
+        f1 = 0.0
+    else:
+        precision = common / len(resp_toks)
+        recall = common / len(ref_toks)
+        f1 = 2 * precision * recall / (precision + recall)
+    f1 = round(f1, 3)
+    passed = f1 >= threshold
+    return CheckResult(
+        check=CheckType.SIMILARITY,
+        passed=passed,
+        score=f1,
+        detail="" if passed else f"Similarity {f1:.2f} below threshold {threshold:.2f}.",
+    )
+
+
+def _check_groundedness(response: str, context: str | None, threshold: float) -> CheckResult:
+    """Heuristic hallucination check: share of the response's content words
+    that also appear in the supplied context.
+
+    A low score means the answer introduces many terms the context never
+    mentions.  It cannot detect a wrong claim built from context words.
+    """
+    if not context:
+        return CheckResult(
+            check=CheckType.GROUNDEDNESS,
+            passed=False,
+            detail="No context supplied to ground the response against.",
+        )
+    resp_toks = _content_tokens(response or "")
+    if not resp_toks:
+        return CheckResult(check=CheckType.GROUNDEDNESS, passed=True, score=1.0)
+    ctx_toks = set(_content_tokens(context))
+    supported = sum(1 for t in resp_toks if t in ctx_toks)
+    score = round(supported / len(resp_toks), 3)
+    passed = score >= threshold
+    unsupported = sorted({t for t in resp_toks if t not in ctx_toks})[:8]
+    return CheckResult(
+        check=CheckType.GROUNDEDNESS,
+        passed=passed,
+        score=score,
+        detail="" if passed else (
+            f"Groundedness {score:.2f} below threshold {threshold:.2f}; "
+            f"unsupported terms: {unsupported}"
+        ),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Main evaluation function
 # ---------------------------------------------------------------------------
@@ -214,6 +317,20 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
                 check_results.append(
                     _check_schema_compliance(response, test_case.expected_json_schema)
                 )
+            case CheckType.REGEX:
+                check_results.append(_check_regex(response, test_case.regex_patterns))
+            case CheckType.SIMILARITY:
+                check_results.append(
+                    _check_similarity(
+                        response, test_case.expected_response, test_case.similarity_threshold
+                    )
+                )
+            case CheckType.GROUNDEDNESS:
+                check_results.append(
+                    _check_groundedness(
+                        response, test_case.context, test_case.groundedness_threshold
+                    )
+                )
 
     failures = [cr for cr in check_results if not cr.passed]
     status = EvalStatus.PASS if not failures else EvalStatus.FAIL
@@ -229,9 +346,10 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
         checks=check_results,
         failure_reasons=failure_reasons,
         duration_ms=round(duration_ms, 3),
+        response=response,
     )
 
-    logger.info(
+    logger.debug(
         "Evaluated %s: %s (%.1f ms)", test_case.id, status.value, duration_ms
     )
     return result
@@ -244,13 +362,17 @@ def evaluate_from_request(req: EvaluateRequest) -> EvaluationResult:
         input=req.input,
         context=req.context,
         expected_behavior=req.expected_behavior,
+        expected_response=req.expected_response,
         actual_response=req.actual_response,
         prompt_version=req.prompt_version,
         model=req.model,
         checks=req.checks,
         required_keywords=req.required_keywords,
         required_fields=req.required_fields,
+        regex_patterns=req.regex_patterns,
         expect_abstention=req.expect_abstention,
         expected_json_schema=req.expected_json_schema,
+        similarity_threshold=req.similarity_threshold,
+        groundedness_threshold=req.groundedness_threshold,
     )
     return evaluate(tc)

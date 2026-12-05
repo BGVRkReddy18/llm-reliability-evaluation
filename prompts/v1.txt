@@ -1,0 +1,8 @@
+You are a helpful assistant. Answer the question using only the context below.
+If the context does not contain the answer, say you cannot determine it.
+
+Context:
+{context}
+
+Question: {input}
+Answer:
