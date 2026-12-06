@@ -225,13 +225,15 @@ Both models ran locally through Ollama on a MacBook, on the 41 questions in [`da
 | All 41 questions (strict JSON) | 95.6% | 79.0% | < 0.0001 | significant |
 | JSON checks accept code fences | 95.6% | 90.7% | 0.050 | borderline |
 | Excluding structured output | 94.9% | 92.0% | 0.28 | not significant |
-| Reasoning only | 70% | 80% | 0.55 | not significant |
+| Reasoning only | 70% | 80% | 0.37 | not significant |
+
+All p-values in this table come from the two-proportion z-test over every answer.
 
 - **The headline gap is mostly a formatting habit.** phi3 wrapped almost every JSON answer in ```` ```json ```` fences, which strict parsing rejects. With fences allowed (`allow_code_fences`), its JSON score goes from 3.3% to 83%. Outside structured output, the two models are statistically indistinguishable on this set. If your app strips code fences or uses a JSON mode, phi3 is much closer than the headline suggests.
 - **phi3 still produced some broken JSON.** Even inside the fences, one question produced invalid values such as `"year": 2 end` on 4 of 5 attempts.
 - **phi3 corrupts copied text.** Asked for an email address in the context, it returned `billing@acme-exampleterm.com` on 4 of 5 attempts. llama3.2 got it right every time.
 - **llama3.2 is consistently wrong on one sum.** It priced an 800-rupee shirt at 25% off as **625** on all 5 attempts, and gave 15:15 instead of 17:15 for a train arrival on 3 of 5. Consistent errors don't show up as flaky; only the pass rate catches them.
-- **phi3 wins on reasoning, but not significantly.** 80% vs 70% with 30 answers each gives p = 0.55. With this sample, it could be noise.
+- **phi3 wins on reasoning, but not significantly.** 80% vs 70% with 30 answers each gives p = 0.37 (Fisher's exact test: 0.55). With this sample, it could be noise.
 - **The benchmark found a bug in the tool.** llama3.2's refusal *"I couldn't determine the answer"* wasn't recognised by the abstention check. The phrasing was added, and the stored answers were re-scored without new model calls. Only those 2 results changed, raising llama3.2 from 94.6% to 95.6%.
 
 Reproduce the run:
@@ -419,7 +421,7 @@ app/
 ├── cli.py                # run · compare · gate · report · list-runs · serve · simulate · benchmark
 ├── runner.py             # live/replay engine: repeats, concurrency, cost, judge
 ├── benchmark.py          # multi-model leaderboard and pairwise significance tests
-├── evaluator.py          # the 9 deterministic checks
+├── evaluator.py          # the 10 deterministic checks
 ├── stats.py              # Wilson interval, Fisher exact, two-proportion z-test
 ├── storage.py            # SQLite persistence, migrations, statistical comparison
 ├── gate.py               # CI quality-gate rules
