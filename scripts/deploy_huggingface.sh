@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Deploy the read-only demo to a Hugging Face Space.
+# Deploy the read-only demo to a free Hugging Face static Space.
 #
 # Prerequisites (one time):
 #   1. A free account at https://huggingface.co
-#   2. Log in on this machine:   hf auth login    (paste a token with "write" access)
+#   2. Log in on this machine:   hf auth login
 #
 # Usage:
 #   scripts/deploy_huggingface.sh <your-hf-username>/<space-name>
 #   e.g. scripts/deploy_huggingface.sh alice/llm-checkpoint
 #
-# The Space is created if it does not exist (public, Docker SDK), then the demo
-# files are uploaded. Hugging Face builds the Dockerfile and serves the app at
+# Builds the static site (python -m app.static_site), creates the Space if it
+# does not exist (public, static SDK, free on every account) and uploads it to
 #   https://huggingface.co/spaces/<your-hf-username>/<space-name>
+#
+# For a server-backed demo instead, see the Dockerfile (Docker Spaces need a
+# paid Hugging Face plan; other Docker hosts work too).
 set -euo pipefail
 
 SPACE="${1:-}"
@@ -23,22 +26,25 @@ command -v hf >/dev/null || { echo "Install the Hugging Face CLI: pip install -U
 hf auth whoami >/dev/null 2>&1 || { echo "Not logged in. Run: hf auth login" >&2; exit 1; }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHON="${PYTHON:-$ROOT/venv/bin/python}"
+[[ -x "$PYTHON" ]] || PYTHON=python3
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-# Only what the container needs, plus the Space's own README (its config).
-cp "$ROOT/Dockerfile" "$ROOT/.dockerignore" "$ROOT/requirements.txt" "$STAGE/"
-cp -R "$ROOT/app" "$ROOT/datasets" "$ROOT/prompts" "$ROOT/demo" "$STAGE/"
-cp "$ROOT/deploy/huggingface/README.md" "$STAGE/README.md"
-find "$STAGE" -name '__pycache__' -type d -prune -exec rm -rf {} +
+echo "Building the static site…"
+(cd "$ROOT" && "$PYTHON" -m app.static_site --out "$STAGE/site")
+cp "$ROOT/deploy/huggingface/README.md" "$STAGE/site/README.md"
 
 echo "Creating Space $SPACE (if needed)…"
-hf repos create "$SPACE" --type space --sdk docker --public --exist-ok
+hf repos create "$SPACE" --type space --sdk static --public --exist-ok
 
-echo "Uploading files…"
-hf upload "$SPACE" "$STAGE" . --type space \
+echo "Uploading…"
+hf upload "$SPACE" "$STAGE/site" . --type space \
   --commit-message "Deploy LLM Checkpoint demo ($(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local))"
 
+# Lower-cased with tr: macOS ships bash 3.2, which has no ${VAR,,}.
+DIRECT="$(printf '%s' "${SPACE%%/*}-${SPACE##*/}" | tr '[:upper:]_.' '[:lower:]--')"
 echo
-echo "Done. Hugging Face is now building the image (about 2–3 minutes)."
-echo "Your demo: https://huggingface.co/spaces/$SPACE"
+echo "Done. Your demo:"
+echo "  https://huggingface.co/spaces/$SPACE"
+echo "  (direct link: https://$DIRECT.static.hf.space)"

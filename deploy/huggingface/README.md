@@ -3,8 +3,8 @@ title: LLM Checkpoint
 emoji: 🧪
 colorFrom: blue
 colorTo: indigo
-sdk: docker
-app_port: 7860
+sdk: static
+app_file: index.html
 pinned: false
 license: mit
 short_description: Test, benchmark and monitor LLM apps, with statistics
@@ -23,5 +23,6 @@ What you can explore here:
 - **Runs** and **Compare**: every answer, why it failed, and run-vs-run regressions.
 - **Live monitor**: rolling quality with an alert, on *simulated* traffic.
 
-All results are real model outputs, except the live monitor's traffic, which is simulated. Starting runs and
-sending data are disabled in this demo. Clone the repository to use every feature.
+All results are real model outputs, except the live monitor's traffic, which is simulated. This is a static
+snapshot of the dashboard, so starting runs and sending data are not available here. Clone the repository to
+use every feature.

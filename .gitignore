@@ -46,3 +46,6 @@ __MACOSX/
 # HTML reports (generated)
 reports/*.html
 reports/*.md
+
+# Static demo build output
+site/
