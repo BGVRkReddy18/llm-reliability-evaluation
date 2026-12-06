@@ -1,5 +1,12 @@
 # LLM Checkpoint — Testing, Regression Detection & Live Monitoring for LLM Apps
 
+[![Live demo](https://img.shields.io/badge/%F0%9F%A4%97%20Live%20demo-Hugging%20Face-blue)](https://huggingface.co/spaces/krishnareddy07/llm-checkpoint)
+[![CI](https://github.com/BGVRkReddy18/llm-reliability-evaluation/actions/workflows/ci.yml/badge.svg)](https://github.com/BGVRkReddy18/llm-reliability-evaluation/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+**▶ [Try the live demo](https://huggingface.co/spaces/krishnareddy07/llm-checkpoint)**: the dashboard with real llama3.2 vs phi3:mini results (read-only).
+
 LLM Checkpoint catches it when an AI application gets worse. It sends a test set to a real model, grades every answer with deterministic checks, decides with statistics whether a change made things worse or the difference is just noise, blocks the pull request in CI if it did, and keeps grading live production traffic afterwards. It can also benchmark several models against each other on the same questions.
 
 ```
@@ -41,8 +48,8 @@ LLM output changes when you edit a prompt, switch models or a provider updates o
 | **Reports** | Self-contained HTML run and comparison reports, JSON exports, Markdown gate summaries |
 | **Dashboard** | Run trend with confidence band, per-case pass rates, failures with the model's actual response, side-by-side comparison, model leaderboard with per-category bars, live monitor; light and dark themes; no external assets |
 | **Real-time monitoring** | `POST /monitor/events` grades production traffic as it happens; rolling pass rate, latency, failure breakdown, alerts to logs, the dashboard and a webhook |
-| **Deployable demo** | `DEMO_MODE=true` serves a read-only dashboard preloaded with real results; a Dockerfile and a one-command Hugging Face Spaces deploy |
-| **Offline-first** | All 148 tests and the mock workflow run without API keys, internet or a running model |
+| **Deployable demo** | A read-only dashboard preloaded with real results, as a free static site (one-command Hugging Face deploy) or a Docker server with `DEMO_MODE=true` |
+| **Offline-first** | All 158 tests and the mock workflow run without API keys, internet or a running model |
 
 ## Quick start
 
@@ -51,7 +58,7 @@ python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # optional
 
-python -m pytest -q             # 148 passed
+python -m pytest -q             # 158 passed
 ```
 
 ### 1. Replay stored responses (deterministic)
@@ -279,35 +286,43 @@ These are small samples from one run on one machine. Treat them as an illustrati
 
 ## Deployment: a read-only public demo
 
-The app can be hosted publicly as a **read-only demo**. With `DEMO_MODE=true`:
+The project can be published as a **read-only demo** in two ways. Both show the same dashboard, preloaded with [`demo/seed.json`](demo/seed.json), a snapshot of the real llama3.2 vs phi3:mini runs, plus clearly labelled *simulated* monitoring traffic. In both, the dashboard hides the run form, shows a banner explaining the demo, and opens on the Models tab.
 
-- every request that would change data (`POST`, `DELETE`, and so on) gets `403`, so visitors can look at everything but cannot start runs, delete results or send monitoring data;
-- on startup the app loads [`demo/seed.json`](demo/seed.json), a snapshot of the real llama3.2 vs phi3:mini runs, plus clearly labelled *simulated* monitoring traffic;
-- the dashboard hides the run form, shows a banner explaining the demo, and opens on the Models tab.
+### Static site (free, recommended)
 
-Run the demo container locally:
+```bash
+python -m app.static_site --out site        # then: python -m http.server -d site 8080
+```
+
+The exporter starts the API in demo mode in-process, saves every response the dashboard can ask for as a file (every run, every run-vs-run comparison, the leaderboards, the monitor and the HTML reports), and marks the copied dashboard as static. The dashboard then reads those files instead of calling a server. The result is about 0.7 MB of plain files that any static host can serve, loads instantly, and cannot be changed by visitors. The live monitor's window is fixed at 100 events.
+
+Deploy it to a free [Hugging Face static Space](https://huggingface.co/docs/hub/spaces-sdks-static). The [live demo](https://huggingface.co/spaces/krishnareddy07/llm-checkpoint) was published this way:
+
+```bash
+hf auth login                                        # once
+scripts/deploy_huggingface.sh <hf-username>/llm-checkpoint
+```
+
+The script builds the site, creates the Space if needed (public, static), and uploads it with its own README from [`deploy/huggingface/README.md`](deploy/huggingface/README.md). The same `site/` folder also works on GitHub Pages or any web server.
+
+### Server (Docker)
+
+With `DEMO_MODE=true`, the full API refuses every request that would change data (`403`) and loads the same snapshot on startup:
 
 ```bash
 docker build -t llm-checkpoint .
 docker run --rm -p 7860:7860 llm-checkpoint        # http://localhost:7860
 ```
 
-Deploy it to a free [Hugging Face Space](https://huggingface.co/spaces):
+The image runs as a non-root user on port 7860 with a health check. Note that Hugging Face Docker Spaces need a paid plan; other container hosts work on their free tiers.
+
+### Refreshing the demo data
 
 ```bash
-hf auth login                                        # once, with a token that has write access
-scripts/deploy_huggingface.sh <hf-username>/llm-checkpoint
+python -m app.demo export <run_id> [<run_id> ...]   # writes demo/seed.json from your local runs
 ```
 
-The script creates the Space if needed (public, Docker), uploads only what the container needs, and gives the Space its own README from [`deploy/huggingface/README.md`](deploy/huggingface/README.md). Hugging Face builds the image in a few minutes.
-
-To refresh the demo data from your local runs:
-
-```bash
-python -m app.demo export <run_id> [<run_id> ...]
-```
-
-Model calls do not run in the demo: the models ran locally through Ollama, and free hosting cannot serve them. The hosted app shows those saved results.
+Model calls do not run in either demo: the models ran locally through Ollama, and free hosting cannot serve them. The demo shows those saved results.
 
 ## CI integration
 
@@ -411,6 +426,7 @@ app/
 ├── monitor.py            # live grading, rolling window, alerts, webhook
 ├── client.py             # drop-in client for production apps
 ├── demo.py               # read-only demo mode: seed loading and export
+├── static_site.py        # exports the demo as a static website
 ├── provider.py           # provider interface, Mock, Ollama, OpenAI-compatible, judge
 ├── anthropic_provider.py # Claude via the official SDK (optional)
 ├── prompts.py            # versioned prompt templates

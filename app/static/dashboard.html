@@ -98,7 +98,7 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monosp
     <button role="tab" data-tab="live" aria-selected="false">Live monitor</button>
   </nav>
   <div class="spacer"></div>
-  <a class="btn" href="/docs" target="_blank" rel="noopener">API docs</a>
+  <a class="btn" id="docs-link" href="/docs" target="_blank" rel="noopener">API docs</a>
   <button class="btn ghost" id="theme" type="button" aria-label="Toggle colour theme">◐ Theme</button>
 </header>
 
@@ -238,7 +238,28 @@ function s(tag, attrs) {
   return node;
 }
 const pct = (x) => (x === null || x === undefined) ? "—" : (x * 100).toFixed(1) + "%";
+// A static build (python -m app.static_site) has no server: every response
+// the dashboard can request was saved as a file, named by staticKey().
+const STATIC = !!document.querySelector('meta[name="llmc-static"]');
+function staticKey(path) {
+  const [p, q] = path.split("?");
+  if (!q) return p;
+  const pairs = [...new URLSearchParams(q)].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return p + "?" + pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+}
+function staticFile(key) {
+  const name = key.replace(/[^A-Za-z0-9._-]/g, (c) => "~" + c.charCodeAt(0).toString(16));
+  const ext = key.split("?")[0].endsWith(".html") ? ".html" : ".json";
+  return "api/" + (name.endsWith(ext) ? name : name + ext);
+}
+const link = (path) => (STATIC ? staticFile(staticKey(path)) : path);
 async function api(path, opts) {
+  if (STATIC) {
+    if (opts && opts.method && opts.method !== "GET") throw new Error("this is a read-only static demo");
+    const res = await fetch(staticFile(staticKey(path)));
+    if (!res.ok) throw new Error("not included in this static demo");
+    return res.json();
+  }
   const res = await fetch(path, opts);
   if (!res.ok) {
     let detail = res.statusText;
@@ -416,7 +437,7 @@ function renderRunsTable() {
       h("td", {}, r.model),
       h("td", { class: "num" }, pct(r.pass_rate)),
       h("td", { class: "num" }, r.flaky_cases.length || "—"),
-      h("td", {}, h("a", { href: `/runs/${encodeURIComponent(r.run_id)}/report.html`, target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, "report ↗")));
+      h("td", {}, h("a", { href: link(`/runs/${encodeURIComponent(r.run_id)}/report.html`), target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, "report ↗")));
     tr.addEventListener("click", () => selectRun(r.run_id));
     tr.addEventListener("keydown", (e) => { if (e.key === "Enter") selectRun(r.run_id); });
     return tr;
@@ -501,8 +522,8 @@ async function runCompare() {
       api(`/runs/${encodeURIComponent(cur)}/regressions/${encodeURIComponent(base)}`),
       api(`/runs/${encodeURIComponent(cur)}/gate/${encodeURIComponent(base)}?fail_on=significant`),
     ]);
-    const link = $("cmp-html");
-    link.href = `/runs/${encodeURIComponent(cur)}/compare/${encodeURIComponent(base)}.html`; link.hidden = false;
+    const cmpLink = $("cmp-html");
+    cmpLink.href = link(`/runs/${encodeURIComponent(cur)}/compare/${encodeURIComponent(base)}.html`); cmpLink.hidden = false;
     $("cmp-banner").replaceChildren(h("div", { class: "banner " + (gate.passed ? "ok" : "alert") },
       gate.passed ? "✓ Quality gate passed" : "✗ Quality gate failed",
       gate.passed ? null : h("span", { class: "muted", style: "font-weight:400" }, gate.reasons.join(" · "))));
@@ -547,7 +568,8 @@ $("bm-dataset").addEventListener("change", () => renderBenchmark($("bm-dataset")
 
 async function renderBenchmark(dataset) {
   const rep = await api("/benchmarks?dataset=" + encodeURIComponent(dataset));
-  const link = $("bm-html"); link.href = "/benchmarks.html?dataset=" + encodeURIComponent(dataset); link.hidden = false;
+  const bmLink = $("bm-html");
+  bmLink.href = link("/benchmarks.html?dataset=" + encodeURIComponent(dataset)); bmLink.hidden = false;
   // Colour follows the model (stable alphabetical slot), never its rank.
   const slot = {};
   [...rep.rows].map(r => r.model).sort().forEach((m, i) => (slot[m] = `var(--s${(i % 8) + 1})`));
@@ -589,7 +611,7 @@ async function renderBenchmark(dataset) {
 
 // ---------------------------------------------------------------- live
 let liveTimer = null;
-function startLive() { refreshLive(); if (!liveTimer) liveTimer = setInterval(refreshLive, 3000); }
+function startLive() { refreshLive(); if (!liveTimer && !STATIC) liveTimer = setInterval(refreshLive, 3000); }
 function stopLive() { clearInterval(liveTimer); liveTimer = null; }
 
 async function refreshLive() {
@@ -601,7 +623,9 @@ async function refreshLive() {
     const q = new URLSearchParams({ window: $("lv-window").value || "100" });
     if (sel.value) q.set("app", sel.value);
     const st = await api("/monitor/stats?" + q);
-    $("lv-updated").textContent = "Updated " + new Date().toLocaleTimeString() + " · refreshes every 3 s";
+    $("lv-updated").textContent = STATIC
+      ? "Snapshot of simulated traffic · window fixed at 100 events"
+      : "Updated " + new Date().toLocaleTimeString() + " · refreshes every 3 s";
 
     if (!st.count) {
       $("lv-banner").replaceChildren();
@@ -651,6 +675,11 @@ async function loadConfig() {
   try {
     const cfg = await api("/config");
     DEMO = !!cfg.demo_mode;
+    if (STATIC) {
+      $("docs-link").hidden = true;
+      $("lv-window").disabled = true;
+      $("lv-window").title = "Fixed at 100 events in the static demo";
+    }
     if (!DEMO) return;
     $("new-run-panel").hidden = true;
     const b = $("demo-banner");
