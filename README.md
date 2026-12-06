@@ -12,6 +12,10 @@ LLM Checkpoint catches it when an AI application gets worse. It sends a test set
  your production app ──► POST /monitor/events ──► rolling pass rate ──► alert + webhook ─┘
 ```
 
+![Dashboard: runs view for phi3:mini, with pass rate and confidence interval, latency, tokens, per-case pass rates, and each failure next to the model's actual response](docs/images/dashboard-runs.png)
+
+*The Runs view after testing `phi3:mini` with two prompt versions. The shorter prompt (v2) made the model wrap its JSON in code fences, so `live-005` fails on every attempt. See [the results](#real-model-results-phi3mini-via-ollama).*
+
 ## Why
 
 LLM output changes when you edit a prompt, switch models or a provider updates one, and the same prompt can give different answers on different calls. A test that passed once proves little. LLM Checkpoint deals with both problems:
@@ -35,7 +39,7 @@ LLM output changes when you edit a prompt, switch models or a provider updates o
 | **Reports** | Self-contained HTML run and comparison reports, JSON exports, Markdown gate summaries |
 | **Dashboard** | Run trend with confidence band, per-case pass rates, failures with the model's actual response, side-by-side comparison, live monitor; light and dark themes; no external assets |
 | **Real-time monitoring** | `POST /monitor/events` grades production traffic as it happens; rolling pass rate, latency, failure breakdown, alerts to logs, the dashboard and a webhook |
-| **Offline-first** | All 113 tests and the mock workflow run without API keys, internet or a running model |
+| **Offline-first** | All 116 tests and the mock workflow run without API keys, internet or a running model |
 
 ## Quick start
 
@@ -44,7 +48,7 @@ python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # optional
 
-python -m pytest -q             # 113 passed
+python -m pytest -q             # 116 passed
 ```
 
 ### 1. Replay stored responses (deterministic)
@@ -123,6 +127,10 @@ python -m app.cli serve          # http://127.0.0.1:8000  (API docs at /docs)
 
 From the dashboard you can start replay or live runs, inspect the trend and per-case pass rates, read each failure next to the model's actual response, compare two runs with the gate verdict, and watch the live monitor.
 
+![Compare view: phi3-v1 against phi3-v2, with pass rates, regressions, resolved cases and a significance test for each](docs/images/dashboard-compare.png)
+
+*Comparing the two phi3 runs. The dashboard gates with `--fail-on significant`. With only 3 attempts per question, even a 3/3 → 0/3 drop gives p = 0.10, so the gate passes. The default `--fail-on any` mode fails this change. Use more repeats for statistical gating.*
+
 ### 5. Real-time monitoring
 
 Send each production interaction to the API, either raw:
@@ -151,6 +159,49 @@ Try it without a real app:
 python -m app.cli simulate --events 200 --degrade-after 120 --app support-bot
 # Sent 200 events (39 failed). Window pass rate: 65.0%  alert=ON
 ```
+
+![Live monitor: rolling pass rate falling below the dashed alert threshold, with the alert banner, latency, failure reasons and recent failures](docs/images/dashboard-live.png)
+
+*The live monitor after the `simulate` command above. This is **simulated** traffic: quality is healthy for 120 events, then degrades, the rolling pass rate crosses the 80% threshold, and the alert fires.*
+
+## Real-model results: phi3:mini via Ollama
+
+A first real-model run used `phi3:mini` (3.8B parameters) running locally through Ollama, on the 8 questions in `datasets/live`, with 3 attempts per question. The two prompts differ by one instruction: [v2](prompts/v2.txt) asks for "one short sentence".
+
+```bash
+python -m app.cli run -d datasets/live/cases.jsonl -p ollama -m phi3:mini --prompt prompts/v1.txt -n 3 -j 2 --run-id phi3-v1
+python -m app.cli run -d datasets/live/cases.jsonl -p ollama -m phi3:mini --prompt prompts/v2.txt -n 3 -j 2 --run-id phi3-v2
+python -m app.cli gate -b phi3-v1 -c phi3-v2
+```
+
+| | Prompt v1 | Prompt v2 ("one short sentence") |
+|---|---|---|
+| Pass rate | **91.7%** (22/24), 95% CI 74.2–97.7% | **75.0%** (18/24), 95% CI 55.1–88.0% |
+| Model latency | 1,626 ms avg, 3,561 ms p95 | 1,084 ms avg, 3,081 ms p95 |
+| Tokens | 2,255 | 2,278 |
+
+Per question:
+
+| Case | What it tests | v1 | v2 |
+|---|---|---|---|
+| live-001 | Capital of France, grounded in context | 3/3 | 3/3 |
+| live-002 | Author of Hamlet, similarity to reference | 3/3 | 3/3 |
+| live-003 | Days in a week, regex | 3/3 | 3/3 |
+| live-004 | What Python is, grounded in context | 3/3 | 3/3 |
+| live-005 | JSON output with a schema | 3/3 | **0/3** |
+| live-006 | Abstains when the context lacks the answer | 3/3 | 3/3 |
+| live-007 | Mars population, answer from context | **1/3** (flaky) | 3/3 |
+| live-008 | The Red Planet, similarity to reference | 3/3 | **0/3** |
+
+What the runs showed:
+
+- **The shorter prompt broke structured output.** Under v2, phi3 wrapped its JSON in ```` ```json ```` code fences on every attempt, so `live-005` failed `valid_json` all 3 times. This is exactly the kind of prompt regression the tool exists to catch.
+- **The model is flaky on the v1 prompt.** Given "No humans currently live there", phi3 still said *"I cannot determine the population of Mars"* on 2 of 3 attempts. A single run would have shown either a pass or a fail and hidden the variance.
+- **Lexical similarity penalises terse correct answers.** Under v2, phi3 answered just *"Mars"* to `live-008`. That's correct and passes the keyword check, but scores 0.40 token F1 against the reference sentence, below the 0.5 threshold. A lower threshold or an embedding-based check would accept it.
+- **The default gate catches it, the statistical gate needs more samples.** `gate` in the default `--fail-on any` mode fails v2. With `--fail-on significant` it passes, because with 3 attempts a 3/3 → 0/3 drop gives p = 0.10. Use `-n 5` or more when gating on significance.
+- **It found a bug in the tool.** phi3 refused with *"Cannot determine it."*, a wording the abstention check did not recognise. The check was widened and these real answers became tests. The v2 numbers above are re-scored with the fixed check on the same stored answers. Before the fix, v2 showed 70.8%.
+
+These are small samples from one run on one machine. Treat them as an illustration of the workflow, not a benchmark of phi3.
 
 ## CI integration
 
@@ -251,7 +302,7 @@ app/
 ├── dataset.py            # JSONL loader
 ├── schemas.py            # Pydantic models
 └── static/dashboard.html # dashboard (vanilla JS + SVG, no external assets)
-datasets/{v1,v2,live}/    prompts/{v1,v2}.txt    tests/    .github/workflows/ci.yml
+datasets/{v1,v2,live}/    prompts/{v1,v2}.txt    tests/    docs/images/    .github/workflows/ci.yml
 ```
 
 ## Known limitations

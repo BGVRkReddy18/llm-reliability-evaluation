@@ -333,6 +333,7 @@ function showTab(name) {
   location.hash = name;
   if (name === "live") startLive(); else stopLive();
   if (name === "runs") renderTrend();
+  if (name === "compare" && !$("cmp-tiles").children.length && runs.length > 1) runCompare();
 }
 tabs.forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 addEventListener("hashchange", () => {
@@ -462,7 +463,8 @@ function fillCompareSelects() {
   if (runs.length > 1) { $("cmp-base").value = b || runs[1].run_id; $("cmp-cur").value = c || runs[0].run_id; }
 }
 
-$("cmp-go").addEventListener("click", async () => {
+$("cmp-go").addEventListener("click", () => runCompare());
+async function runCompare() {
   const base = $("cmp-base").value, cur = $("cmp-cur").value;
   if (!base || !cur) return toast("Need two runs to compare.");
   try {
@@ -493,7 +495,7 @@ $("cmp-go").addEventListener("click", async () => {
     $("cmp-reg").replaceChildren(...rows(rep.regressions, true));
     $("cmp-res").replaceChildren(...rows(rep.resolved, false));
   } catch (e) { toast("Compare failed: " + e.message); }
-});
+}
 
 // ---------------------------------------------------------------- live
 let liveTimer = null;
