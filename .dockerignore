@@ -1,0 +1,15 @@
+# Keep the image small and free of local state and secrets
+.git
+.github
+.claude
+.env
+venv
+.venv
+data
+reports
+docs
+tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.DS_Store
