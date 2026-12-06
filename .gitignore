@@ -43,3 +43,6 @@ __MACOSX/
 
 # Preserve the example environment file
 !.env.example
+# HTML reports (generated)
+reports/*.html
+reports/*.md

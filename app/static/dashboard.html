@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLM Checkpoint</title>
+<style>
+.viz-root{color-scheme:light;
+  --surface:#ffffff;--surface-2:#f6f6f6;--surface-3:#ececec;--border:#e3e3e3;--grid:#ededed;
+  --text:#191919;--text-2:#666666;--series-1:#257de0;--series-2:#f47230;
+  --good:#0aac23;--good-text:#006c10;--critical:#dc3c3d;--warning:#fbb315;--focus:#257de0}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
+  --surface:#191919;--surface-2:#222222;--surface-3:#2c2c2c;--border:#383838;--grid:#2a2a2a;
+  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;
+  --surface:#191919;--surface-2:#222222;--surface-3:#2c2c2c;--border:#383838;--grid:#2a2a2a;
+  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body.viz-root{font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--surface);color:var(--text)}
+header{display:flex;align-items:center;gap:24px;padding:14px 28px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:-.01em}
+header h1 span{color:var(--text-2);font-weight:400}
+nav{display:flex;gap:4px}
+nav button,.btn{font:inherit;border:0;background:transparent;color:var(--text-2);padding:6px 12px;border-radius:8px;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--surface-2);color:var(--text);font-weight:600}
+nav button:hover,.btn:hover{color:var(--text)}
+.btn.primary{background:var(--series-1);color:#fff;font-weight:600}
+.btn.primary:disabled{opacity:.6;cursor:wait}
+.btn.ghost{border:1px solid var(--border);color:var(--text)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.spacer{flex:1}
+main{max-width:1200px;margin:0 auto;padding:24px 28px 64px}
+section[hidden]{display:none}
+h2{font-size:15px;margin:28px 0 10px;font-weight:600}
+h2 small{color:var(--text-2);font-weight:400;margin-left:6px}
+.muted{color:var(--text-2)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2)}
+select,input{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 8px;min-width:120px}
+input[type=number]{width:90px;min-width:0}
+.panel{background:var(--surface-2);border-radius:12px;padding:14px 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+.tile{background:var(--surface-2);border-radius:12px;padding:14px 16px;min-height:86px}
+.tile .label{font-size:12px;color:var(--text-2)}
+.tile .value{font-size:26px;font-weight:650;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .note{font-size:12px;color:var(--text-2)}
+.chart{position:relative;width:100%}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{fill:var(--text-2);font-size:11px;font-variant-numeric:tabular-nums}
+.tooltip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);white-space:nowrap;z-index:3;display:none}
+.tooltip strong{font-size:14px;display:block}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--text-2);font-weight:500;font-size:12px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr.clickable{cursor:pointer}
+tbody tr.clickable:hover{background:var(--surface-2)}
+tbody tr[aria-selected="true"]{background:var(--surface-3)}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monospace,Menlo,monospace;color:var(--text-2);max-height:120px;overflow:auto}
+.status{display:inline-flex;align-items:center;gap:4px;font-weight:600;font-size:12px}
+.status.pass{color:var(--good-text)}.status.fail,.status.error{color:var(--critical)}
+.chip{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;background:var(--surface-3);color:var(--text-2)}
+.bars{display:flex;flex-direction:column;gap:6px}
+.bar-row{display:grid;grid-template-columns:minmax(90px,160px) 1fr 56px;gap:10px;align-items:center;font-size:12px}
+.bar-row .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-track{height:12px;background:var(--surface-3);border-radius:4px;position:relative}
+.bar-fill{height:12px;border-radius:4px;background:var(--series-1)}
+.bar-row .val{text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
+.banner{display:flex;gap:10px;align-items:center;border-radius:12px;padding:12px 16px;background:var(--surface-2);font-weight:600;margin-top:16px}
+.banner.alert{border-left:4px solid var(--critical)}
+.banner.ok{border-left:4px solid var(--good)}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--text-2);margin:4px 0 6px}
+.legend i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:6px;background:var(--series-1)}
+.legend i.band{height:10px;opacity:.2;border-radius:2px}
+.legend i.threshold{background:none;border-top:2px dashed var(--critical);height:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}header{flex-wrap:wrap}}
+.empty{padding:28px;text-align:center;color:var(--text-2);background:var(--surface-2);border-radius:12px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--surface);padding:8px 14px;border-radius:8px;font-size:13px;display:none;z-index:10}
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>LLM Checkpoint <span>· testing, regression &amp; monitoring</span></h1>
+  <nav role="tablist" aria-label="Views">
+    <button role="tab" data-tab="runs" aria-selected="true">Runs</button>
+    <button role="tab" data-tab="compare" aria-selected="false">Compare</button>
+    <button role="tab" data-tab="live" aria-selected="false">Live monitor</button>
+  </nav>
+  <div class="spacer"></div>
+  <a class="btn" href="/docs" target="_blank" rel="noopener">API docs</a>
+  <button class="btn ghost" id="theme" type="button" aria-label="Toggle colour theme">◐ Theme</button>
+</header>
+
+<main>
+  <!-- ============================== RUNS ============================== -->
+  <section id="tab-runs">
+    <div class="panel">
+      <div class="row">
+        <label class="field">Dataset <select id="nr-dataset"></select></label>
+        <label class="field">Mode / provider
+          <select id="nr-provider"><option value="">Replay stored responses</option></select></label>
+        <label class="field">Model <input id="nr-model" placeholder="provider default"></label>
+        <label class="field">Prompt <select id="nr-prompt"><option value="">(raw input)</option></select></label>
+        <label class="field">Repeats <input id="nr-repeats" type="number" min="1" max="50" value="1"></label>
+        <label class="field">Mock flakiness <input id="nr-flaky" type="number" min="0" max="1" step="0.05" value="0"></label>
+        <label class="field">Run ID <input id="nr-id" placeholder="auto"></label>
+        <button class="btn primary" id="nr-go" type="button">Run evaluation</button>
+      </div>
+      <div class="muted" id="nr-status" style="margin-top:8px;font-size:12px"></div>
+    </div>
+
+    <div id="run-tiles" class="tiles"></div>
+
+    <h2>Pass rate across runs <small>oldest → newest, shaded band = 95% confidence interval</small></h2>
+    <div class="legend"><span><i></i>Pass rate</span><span><i class="band" style="background:var(--series-1)"></i>95% CI</span></div>
+    <div id="trend" class="chart"></div>
+
+    <div class="grid2">
+      <div>
+        <h2>Runs</h2>
+        <div style="max-height:420px;overflow:auto">
+          <table>
+            <thead><tr><th>Run</th><th>Prompt</th><th>Model</th><th class="num">Pass rate</th><th class="num">Flaky</th><th></th></tr></thead>
+            <tbody id="runs-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h2>Pass rate by case <small id="cases-sub"></small></h2>
+        <div id="case-bars" class="bars"></div>
+      </div>
+    </div>
+
+    <h2>Failures <small id="fail-sub"></small></h2>
+    <table>
+      <thead><tr><th>Case</th><th>Status</th><th>Reasons</th><th>Response</th></tr></thead>
+      <tbody id="fail-body"></tbody>
+    </table>
+  </section>
+
+  <!-- ============================ COMPARE ============================ -->
+  <section id="tab-compare" hidden>
+    <div class="panel row">
+      <label class="field">Baseline run <select id="cmp-base"></select></label>
+      <label class="field">Current run <select id="cmp-cur"></select></label>
+      <button class="btn primary" id="cmp-go" type="button">Compare</button>
+      <a class="btn" id="cmp-html" target="_blank" rel="noopener" hidden>Open HTML report ↗</a>
+    </div>
+    <div id="cmp-banner"></div>
+    <div id="cmp-tiles" class="tiles"></div>
+    <h2>Regressions</h2>
+    <table><thead><tr><th>Case</th><th class="num">Baseline</th><th class="num">Current</th><th>Significance</th><th>Reasons</th></tr></thead>
+      <tbody id="cmp-reg"></tbody></table>
+    <h2>Resolved</h2>
+    <table><thead><tr><th>Case</th><th class="num">Baseline</th><th class="num">Current</th><th>Significance</th><th></th></tr></thead>
+      <tbody id="cmp-res"></tbody></table>
+  </section>
+
+  <!-- ============================== LIVE ============================== -->
+  <section id="tab-live" hidden>
+    <div class="panel row">
+      <label class="field">Application <select id="lv-app"><option value="">All applications</option></select></label>
+      <label class="field">Window (events) <input id="lv-window" type="number" min="10" max="5000" value="100"></label>
+      <span class="muted" id="lv-updated" style="font-size:12px;padding-bottom:8px"></span>
+    </div>
+    <div id="lv-banner"></div>
+    <div id="lv-tiles" class="tiles"></div>
+    <h2>Rolling pass rate <small>last 20 events at each point · dashed line = alert threshold</small></h2>
+    <div class="legend"><span><i></i>Rolling pass rate</span><span><i class="threshold"></i>Alert threshold</span></div>
+    <div id="lv-chart" class="chart"></div>
+    <div class="grid2">
+      <div>
+        <h2>Failure reasons <small>in the current window</small></h2>
+        <div id="lv-reasons" class="bars"></div>
+      </div>
+      <div>
+        <h2>Recent failures</h2>
+        <table><thead><tr><th>Time</th><th>Input</th><th>Response</th><th>Reasons</th></tr></thead>
+          <tbody id="lv-fails"></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- helpers
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+const SVG = "http://www.w3.org/2000/svg";
+function s(tag, attrs) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  return node;
+}
+const pct = (x) => (x === null || x === undefined) ? "—" : (x * 100).toFixed(1) + "%";
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const j = await res.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.style.display = "none"), 3500);
+}
+function statusBadge(status) {
+  const icon = { pass: "✓", fail: "✗", error: "!" }[status] || "?";
+  return h("span", { class: "status " + status }, icon + " " + status.toUpperCase());
+}
+function tile(label, value, note) {
+  return h("div", { class: "tile" },
+    h("div", { class: "label" }, label),
+    h("div", { class: "value" }, value),
+    note ? h("div", { class: "note" }, note) : null);
+}
+function emptyState(container, msg) { container.replaceChildren(h("div", { class: "empty" }, msg)); }
+
+// ------------------------------------------------------------ line chart
+// points: [{label, y, lo?, hi?, extra?}] with y in 0..1
+function lineChart(container, points, opts = {}) {
+  container.replaceChildren();
+  if (!points.length) return emptyState(container, opts.empty || "No data yet.");
+  const W = Math.max(320, container.clientWidth || 800), H = opts.height || 230;
+  const m = { l: 44, r: 16, t: 10, b: opts.xLabels === false ? 14 : 30 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const x = (i) => m.l + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
+  const y = (v) => m.t + (1 - v) * ih;
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": opts.aria || "chart" });
+
+  for (const g of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(s("line", { x1: m.l, x2: W - m.r, y1: y(g), y2: y(g), stroke: "var(--grid)", "stroke-width": 1 }));
+    const t = s("text", { x: m.l - 8, y: y(g) + 4, "text-anchor": "end" }); t.textContent = (g * 100) + "%"; svg.append(t);
+  }
+  if (points.some(p => p.lo !== undefined && p.lo !== null)) {
+    const upper = points.map((p, i) => `${x(i)},${y(p.hi ?? p.y)}`);
+    const lower = points.map((p, i) => `${x(i)},${y(p.lo ?? p.y)}`).reverse();
+    svg.append(s("polygon", { points: upper.concat(lower).join(" "), fill: "var(--series-1)", opacity: 0.16 }));
+  }
+  if (opts.threshold !== undefined) {
+    svg.append(s("line", { x1: m.l, x2: W - m.r, y1: y(opts.threshold), y2: y(opts.threshold),
+      stroke: "var(--critical)", "stroke-width": 1.5, "stroke-dasharray": "5 4" }));
+  }
+  svg.append(s("polyline", { points: points.map((p, i) => `${x(i)},${y(p.y)}`).join(" "),
+    fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  if (opts.markers) {
+    points.forEach((p, i) => svg.append(s("circle", { cx: x(i), cy: y(p.y), r: 4, fill: "var(--series-1)",
+      stroke: "var(--surface)", "stroke-width": 2 })));
+  }
+  if (opts.xLabels !== false) {
+    const step = Math.max(1, Math.ceil(points.length / Math.floor(iw / 90)));
+    points.forEach((p, i) => {
+      if (i % step && i !== points.length - 1) return;
+      const t = s("text", { x: x(i), y: H - 8, "text-anchor": points.length === 1 ? "middle" : (i === 0 ? "start" : (i === points.length - 1 ? "end" : "middle")) });
+      t.textContent = p.label.length > 14 ? p.label.slice(0, 13) + "…" : p.label; svg.append(t);
+    });
+  }
+  // Selective direct label: the latest value
+  const last = points[points.length - 1];
+  const lbl = s("text", { x: x(points.length - 1) - 6, y: y(last.y) - 10, "text-anchor": "end", style: "fill:var(--text);font-weight:600" });
+  lbl.textContent = pct(last.y); svg.append(lbl);
+
+  // Crosshair + tooltip
+  const cross = s("line", { y1: m.t, y2: m.t + ih, stroke: "var(--text-2)", "stroke-width": 1, visibility: "hidden" });
+  const dot = s("circle", { r: 5, fill: "var(--series-1)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" });
+  const hit = s("rect", { x: m.l - 10, y: 0, width: iw + 20, height: H, fill: "transparent" });
+  svg.append(cross, dot, hit);
+  const tip = h("div", { class: "tooltip" });
+  container.append(svg, tip);
+  hit.addEventListener("pointermove", (ev) => {
+    const rect = svg.getBoundingClientRect();
+    const px = (ev.clientX - rect.left) * (W / rect.width);
+    const i = points.length === 1 ? 0 : Math.max(0, Math.min(points.length - 1, Math.round((px - m.l) / iw * (points.length - 1))));
+    const p = points[i];
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(p.y)); dot.setAttribute("visibility", "visible");
+    tip.replaceChildren(h("strong", {}, pct(p.y)), h("div", {}, p.label),
+      p.lo !== undefined && p.lo !== null ? h("div", { class: "muted" }, `95% CI ${pct(p.lo)}–${pct(p.hi)}`) : null,
+      ...(p.extra || []).map(e => h("div", { class: "muted" }, e)));
+    tip.style.display = "block";
+    const sx = rect.width / W, left = x(i) * sx;
+    tip.style.left = Math.min(left + 12, rect.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = Math.max(0, y(p.y) * sx - tip.offsetHeight - 10) + "px";
+    if (opts.onHover) opts.onHover(i);
+  });
+  hit.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  if (opts.onClick) hit.addEventListener("click", (ev) => {
+    const rect = svg.getBoundingClientRect();
+    const px = (ev.clientX - rect.left) * (W / rect.width);
+    const i = points.length === 1 ? 0 : Math.max(0, Math.min(points.length - 1, Math.round((px - m.l) / iw * (points.length - 1))));
+    opts.onClick(i);
+  });
+}
+
+// --------------------------------------------------------- bar list (HTML)
+// items: [{label, value (0..1 of the bar), text, tip}]
+function barList(container, items, empty) {
+  container.replaceChildren();
+  if (!items.length) return emptyState(container, empty || "Nothing to show.");
+  for (const it of items) {
+    const row = h("div", { class: "bar-row", title: it.tip || "" },
+      h("div", { class: "name" }, it.label),
+      h("div", { class: "bar-track" }, h("div", { class: "bar-fill", style: `width:${Math.max(it.value > 0 ? 1.5 : 0, it.value * 100)}%` })),
+      h("div", { class: "val" }, it.text));
+    container.append(row);
+  }
+}
+
+// ---------------------------------------------------------------- tabs
+const tabs = document.querySelectorAll("nav button");
+function showTab(name) {
+  tabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  for (const n of ["runs", "compare", "live"]) $("tab-" + n).hidden = n !== name;
+  location.hash = name;
+  if (name === "live") startLive(); else stopLive();
+  if (name === "runs") renderTrend();
+}
+tabs.forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+addEventListener("hashchange", () => {
+  const name = location.hash.replace("#", "");
+  if (["runs", "compare", "live"].includes(name) && $("tab-" + name).hidden) showTab(name);
+});
+
+// ---------------------------------------------------------------- theme
+$("theme").addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("llmc-theme", next);
+});
+const savedTheme = localStorage.getItem("llmc-theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+
+// ---------------------------------------------------------------- runs
+let runs = [];          // newest first (API order)
+let selectedRun = null;
+
+async function loadRuns(selectId) {
+  runs = await api("/runs");
+  renderRunsTable();
+  renderTrend();
+  fillCompareSelects();
+  const target = selectId || (selectedRun && selectedRun.run_id) || (runs[0] && runs[0].run_id);
+  if (target) await selectRun(target); else {
+    $("run-tiles").replaceChildren();
+    emptyState($("case-bars"), "Run an evaluation to see results.");
+    $("fail-body").replaceChildren();
+  }
+}
+
+function renderTrend() {
+  const chrono = [...runs].reverse();
+  lineChart($("trend"), chrono.map(r => ({
+    label: r.run_id, y: r.pass_rate, lo: r.pass_rate_ci_low, hi: r.pass_rate_ci_high,
+    extra: [`prompt ${r.prompt_version} · ${r.model}`, `${r.passed}/${r.total} attempts passed`],
+  })), { markers: true, aria: "Pass rate across runs", empty: "No runs yet — start one above.",
+         onClick: (i) => selectRun(chrono[i].run_id) });
+}
+
+function renderRunsTable() {
+  const body = $("runs-body");
+  body.replaceChildren(...runs.map(r => {
+    const tr = h("tr", { class: "clickable", tabindex: 0, "aria-selected": String(selectedRun && selectedRun.run_id === r.run_id) },
+      h("td", {}, r.run_id),
+      h("td", {}, r.prompt_version),
+      h("td", {}, r.model),
+      h("td", { class: "num" }, pct(r.pass_rate)),
+      h("td", { class: "num" }, r.flaky_cases.length || "—"),
+      h("td", {}, h("a", { href: `/runs/${encodeURIComponent(r.run_id)}/report.html`, target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, "report ↗")));
+    tr.addEventListener("click", () => selectRun(r.run_id));
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") selectRun(r.run_id); });
+    return tr;
+  }));
+}
+
+async function selectRun(runId) {
+  selectedRun = await api("/runs/" + encodeURIComponent(runId));
+  const r = selectedRun;
+  renderRunsTable();
+  const tiles = [
+    tile("Pass rate · " + r.run_id, pct(r.pass_rate),
+      r.pass_rate_ci_low !== null ? `95% CI ${pct(r.pass_rate_ci_low)}–${pct(r.pass_rate_ci_high)}` : ""),
+    tile("Attempts", String(r.total), r.repeats > 1 ? `${r.repeats} per case` : "1 per case"),
+    tile("Failed / errors", `${r.failed} / ${r.errors}`),
+    tile("Flaky cases", String(r.flaky_cases.length), r.repeats > 1 ? "passed some attempts, failed others" : "needs repeats > 1"),
+  ];
+  if (r.avg_generation_ms !== null) tiles.push(tile("Model latency", `${Math.round(r.avg_generation_ms)} ms`, r.p95_generation_ms !== null ? `p95 ${Math.round(r.p95_generation_ms)} ms` : ""));
+  if (r.total_cost_usd !== null) tiles.push(tile("Cost", "$" + r.total_cost_usd.toFixed(4), r.total_tokens !== null ? `${r.total_tokens.toLocaleString()} tokens` : ""));
+  else if (r.total_tokens !== null) tiles.push(tile("Tokens", r.total_tokens.toLocaleString()));
+  $("run-tiles").replaceChildren(...tiles);
+
+  $("cases-sub").textContent = r.run_id;
+  barList($("case-bars"), r.case_stats.map(c => ({
+    label: c.test_case_id, value: c.pass_rate,
+    text: c.attempts > 1 ? `${c.passes}/${c.attempts}` : (c.passes ? "pass" : "fail"),
+    tip: `${c.test_case_id}: ${pct(c.pass_rate)} (${c.passes}/${c.attempts})${c.flaky ? " · flaky" : ""}`,
+  })), "No cases.");
+
+  const fails = r.results.filter(x => x.status !== "pass");
+  $("fail-sub").textContent = `${fails.length} of ${r.total} attempts`;
+  $("fail-body").replaceChildren(...(fails.length ? fails.map(x => h("tr", {},
+    h("td", {}, x.test_case_id, r.repeats > 1 ? h("div", { class: "muted" }, "attempt " + x.attempt) : null),
+    h("td", {}, statusBadge(x.status)),
+    h("td", {}, ...x.failure_reasons.map(f => h("div", {}, f))),
+    h("td", {}, h("pre", {}, x.response || "(empty)")))) : [h("tr", {}, h("td", { colspan: 4, class: "muted" }, "No failures in this run."))]));
+}
+
+async function loadOptions() {
+  const opts = await api("/datasets");
+  $("nr-dataset").replaceChildren(...opts.datasets.map(d => h("option", { value: d }, d)));
+  for (const p of opts.providers) $("nr-provider").append(h("option", { value: p }, "Live: " + p));
+  for (const p of opts.prompts) $("nr-prompt").append(h("option", { value: p }, p));
+}
+
+$("nr-go").addEventListener("click", async () => {
+  const btn = $("nr-go"); btn.disabled = true;
+  $("nr-status").textContent = "Running…";
+  const body = {
+    dataset: $("nr-dataset").value,
+    provider: $("nr-provider").value || null,
+    model: $("nr-model").value || null,
+    prompt: $("nr-prompt").value || null,
+    repeats: Number($("nr-repeats").value) || 1,
+    flakiness: Number($("nr-flaky").value) || 0,
+    run_id: $("nr-id").value || null,
+    concurrency: 4,
+  };
+  try {
+    const run = await api("/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("nr-status").textContent = `Run ${run.run_id} finished: ${pct(run.pass_rate)} passed (${run.passed}/${run.total}).`;
+    await loadRuns(run.run_id);
+  } catch (e) {
+    $("nr-status").textContent = "Run failed: " + e.message;
+  } finally { btn.disabled = false; }
+});
+
+// ---------------------------------------------------------------- compare
+function fillCompareSelects() {
+  const mk = () => runs.map(r => h("option", { value: r.run_id }, `${r.run_id} · ${pct(r.pass_rate)}`));
+  const b = $("cmp-base").value, c = $("cmp-cur").value;
+  $("cmp-base").replaceChildren(...mk()); $("cmp-cur").replaceChildren(...mk());
+  if (runs.length > 1) { $("cmp-base").value = b || runs[1].run_id; $("cmp-cur").value = c || runs[0].run_id; }
+}
+
+$("cmp-go").addEventListener("click", async () => {
+  const base = $("cmp-base").value, cur = $("cmp-cur").value;
+  if (!base || !cur) return toast("Need two runs to compare.");
+  try {
+    const [rep, gate] = await Promise.all([
+      api(`/runs/${encodeURIComponent(cur)}/regressions/${encodeURIComponent(base)}`),
+      api(`/runs/${encodeURIComponent(cur)}/gate/${encodeURIComponent(base)}?fail_on=significant`),
+    ]);
+    const link = $("cmp-html");
+    link.href = `/runs/${encodeURIComponent(cur)}/compare/${encodeURIComponent(base)}.html`; link.hidden = false;
+    $("cmp-banner").replaceChildren(h("div", { class: "banner " + (gate.passed ? "ok" : "alert") },
+      gate.passed ? "✓ Quality gate passed" : "✗ Quality gate failed",
+      gate.passed ? null : h("span", { class: "muted", style: "font-weight:400" }, gate.reasons.join(" · "))));
+    const d = rep.pass_rate_delta || 0;
+    $("cmp-tiles").replaceChildren(
+      tile("Baseline pass rate", pct(rep.baseline_pass_rate), rep.baseline_run_id),
+      tile("Current pass rate", pct(rep.current_pass_rate), `${d >= 0 ? "+" : ""}${(d * 100).toFixed(1)} pts`),
+      tile("Regressions", String(rep.regressions.length), `${rep.regressions.filter(x => x.significant).length} statistically significant`),
+      tile("Resolved", String(rep.resolved.length)),
+      tile("Overall p-value", rep.overall_p_value === null ? "—" : rep.overall_p_value.toFixed(3), "two-proportion z-test"));
+    const sig = (it) => it.significant === null ? h("span", { class: "chip" }, "single sample")
+      : h("span", { class: "chip" }, (it.significant ? "significant" : "likely noise") + ` · p=${it.p_value.toFixed(3)}`);
+    const rows = (items, withReasons) => items.length ? items.map(it => h("tr", {},
+      h("td", {}, it.test_case_id),
+      h("td", { class: "num" }, pct(it.baseline_pass_rate)),
+      h("td", { class: "num" }, pct(it.current_pass_rate)),
+      h("td", {}, sig(it)),
+      h("td", {}, withReasons ? it.failure_reasons.map(f => h("div", {}, f)) : ""))) : [h("tr", {}, h("td", { colspan: 5, class: "muted" }, "None."))];
+    $("cmp-reg").replaceChildren(...rows(rep.regressions, true));
+    $("cmp-res").replaceChildren(...rows(rep.resolved, false));
+  } catch (e) { toast("Compare failed: " + e.message); }
+});
+
+// ---------------------------------------------------------------- live
+let liveTimer = null;
+function startLive() { refreshLive(); if (!liveTimer) liveTimer = setInterval(refreshLive, 3000); }
+function stopLive() { clearInterval(liveTimer); liveTimer = null; }
+
+async function refreshLive() {
+  try {
+    const apps = await api("/monitor/apps");
+    const sel = $("lv-app"), cur = sel.value;
+    sel.replaceChildren(h("option", { value: "" }, "All applications"), ...apps.map(a => h("option", { value: a }, a)));
+    sel.value = apps.includes(cur) ? cur : "";
+    const q = new URLSearchParams({ window: $("lv-window").value || "100" });
+    if (sel.value) q.set("app", sel.value);
+    const st = await api("/monitor/stats?" + q);
+    $("lv-updated").textContent = "Updated " + new Date().toLocaleTimeString() + " · refreshes every 3 s";
+
+    if (!st.count) {
+      $("lv-banner").replaceChildren();
+      $("lv-tiles").replaceChildren();
+      emptyState($("lv-chart"), "No live events yet. Send traffic to POST /monitor/events, or run: python -m app.cli simulate");
+      $("lv-reasons").replaceChildren(); $("lv-fails").replaceChildren();
+      return;
+    }
+    $("lv-banner").replaceChildren(h("div", { class: "banner " + (st.alert ? "alert" : "ok"), role: st.alert ? "alert" : null },
+      st.alert ? "⚠ Alert" : "✓ Healthy",
+      h("span", { class: "muted", style: "font-weight:400" },
+        st.alert ? st.alert_reason
+          : (st.count < st.min_events ? `Collecting data: ${st.count}/${st.min_events} events before alerting starts`
+             : `Pass rate is above the ${Math.round(st.threshold * 100)}% threshold`))));
+    $("lv-tiles").replaceChildren(
+      tile("Pass rate (window)", pct(st.pass_rate), `95% CI ${pct(st.ci_low)}–${pct(st.ci_high)}`),
+      tile("Events in window", String(st.count), `${st.count - st.passed} failed`),
+      tile("Avg latency", st.avg_latency_ms === null ? "—" : Math.round(st.avg_latency_ms) + " ms",
+        st.p95_latency_ms === null ? "" : `p95 ${Math.round(st.p95_latency_ms)} ms`),
+      tile("Alert threshold", pct(st.threshold), `after ${st.min_events} events`));
+
+    const K = 20, pts = [];
+    st.timeline.forEach((ev, i) => {
+      const win = st.timeline.slice(Math.max(0, i - K + 1), i + 1);
+      const ok = win.filter(e => e.status === "pass").length;
+      pts.push({ label: "#" + ev.id, y: ok / win.length,
+        extra: [new Date(ev.timestamp).toLocaleTimeString(), `${ok}/${win.length} passed · this event ${ev.status}`] });
+    });
+    lineChart($("lv-chart"), pts, { threshold: st.threshold, aria: "Rolling pass rate", xLabels: false, height: 220 });
+
+    const reasons = Object.entries(st.failure_breakdown);
+    const maxR = Math.max(1, ...reasons.map(([, n]) => n));
+    barList($("lv-reasons"), reasons.map(([k, n]) => ({ label: k, value: n / maxR, text: String(n), tip: `${k}: ${n}` })), "No failures in this window.");
+    $("lv-fails").replaceChildren(...(st.recent_failures.length ? st.recent_failures.map(f => h("tr", {},
+      h("td", {}, new Date(f.timestamp).toLocaleTimeString(), h("div", { class: "muted" }, f.app)),
+      h("td", {}, h("pre", {}, f.input)),
+      h("td", {}, h("pre", {}, f.response || "(empty)")),
+      h("td", {}, ...f.failure_reasons.map(r => h("div", {}, r))))) : [h("tr", {}, h("td", { colspan: 4, class: "muted" }, "No failures."))]));
+  } catch (e) { $("lv-updated").textContent = "Update failed: " + e.message; }
+}
+$("lv-app").addEventListener("change", refreshLive);
+$("lv-window").addEventListener("change", refreshLive);
+
+// ---------------------------------------------------------------- boot
+let resizeT;
+addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { renderTrend(); if (liveTimer) refreshLive(); }, 150); });
+(async () => {
+  try { await loadOptions(); await loadRuns(); } catch (e) { toast("Could not load data: " + e.message); }
+  const initial = location.hash.replace("#", "");
+  if (["runs", "compare", "live"].includes(initial)) showTab(initial);
+})();
+</script>
+</body>
+</html>
