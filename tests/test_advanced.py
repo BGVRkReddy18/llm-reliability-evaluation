@@ -94,6 +94,15 @@ class TestNewChecks:
         assert invented.status == EvalStatus.FAIL
         assert "unsupported terms" in invented.failure_reasons[0]
 
+    @pytest.mark.parametrize("answer", [
+        "Cannot determine it.",
+        "I can't determine that from the text.",
+        "The context does not contain the answer.",
+    ])
+    def test_abstention_phrasings_seen_from_real_models(self, answer):
+        r = evaluate(_case(actual_response=answer, checks=[CheckType.ABSTENTION], expect_abstention=True))
+        assert r.status == EvalStatus.PASS
+
     def test_response_recorded_in_trace(self):
         r = evaluate(_case(actual_response="hello"))
         assert r.response == "hello"

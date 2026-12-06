@@ -50,6 +50,13 @@ _ABSTENTION_PHRASES: list[str] = [
     "unable to determine",
     "i'm not sure",
     "cannot be determined",
+    "cannot determine",
+    "can't determine",
+    "unable to answer",
+    "not possible to determine",
+    "does not contain the answer",
+    "doesn't contain the answer",
+    "no information",
 ]
 
 
