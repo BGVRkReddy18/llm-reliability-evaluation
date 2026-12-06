@@ -52,12 +52,34 @@ _ABSTENTION_PHRASES: list[str] = [
     "cannot be determined",
     "cannot determine",
     "can't determine",
+    "could not determine",
+    "couldn't determine",
+    "could not find",
+    "couldn't find",
     "unable to answer",
     "not possible to determine",
     "does not contain the answer",
     "doesn't contain the answer",
     "no information",
+    "does not mention",
+    "doesn't mention",
+    "not mentioned",
+    "does not provide",
+    "doesn't provide",
+    "does not specify",
+    "doesn't specify",
+    "not specified",
+    "no mention",
 ]
+
+
+_FENCE_RE = re.compile(r"\A\s*```[a-zA-Z]*\s*\n?(.*?)\n?\s*```\s*\Z", re.DOTALL)
+
+
+def strip_code_fences(response: str) -> str:
+    """Remove one surrounding Markdown code fence (```json ... ```), if present."""
+    m = _FENCE_RE.match(response or "")
+    return m.group(1) if m else response
 
 
 def _check_non_empty(response: str) -> CheckResult:
@@ -288,6 +310,22 @@ def _check_groundedness(response: str, context: str | None, threshold: float) ->
     )
 
 
+def _check_length(response: str, min_words: int | None, max_words: int | None) -> CheckResult:
+    """Word-count limits, for instructions such as "in no more than 10 words"."""
+    n = len((response or "").split())
+    problems = []
+    if min_words is not None and n < min_words:
+        problems.append(f"{n} words, fewer than the minimum {min_words}")
+    if max_words is not None and n > max_words:
+        problems.append(f"{n} words, more than the maximum {max_words}")
+    return CheckResult(
+        check=CheckType.LENGTH,
+        passed=not problems,
+        score=float(n),
+        detail="; ".join(f"Length: {p}" for p in problems),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Main evaluation function
 # ---------------------------------------------------------------------------
@@ -300,6 +338,8 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
     """
     start = time.perf_counter()
     response = test_case.actual_response or ""
+    # JSON checks see the fenced body when the case allows Markdown code fences.
+    json_text = strip_code_fences(response) if test_case.allow_code_fences else response
     check_results: list[CheckResult] = []
 
     for check in test_case.checks:
@@ -307,14 +347,14 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
             case CheckType.NON_EMPTY:
                 check_results.append(_check_non_empty(response))
             case CheckType.VALID_JSON:
-                check_results.append(_check_valid_json(response))
+                check_results.append(_check_valid_json(json_text))
             case CheckType.REQUIRED_KEYWORDS:
                 check_results.append(
                     _check_required_keywords(response, test_case.required_keywords)
                 )
             case CheckType.REQUIRED_FIELDS:
                 check_results.append(
-                    _check_required_fields(response, test_case.required_fields)
+                    _check_required_fields(json_text, test_case.required_fields)
                 )
             case CheckType.ABSTENTION:
                 check_results.append(
@@ -322,7 +362,7 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
                 )
             case CheckType.SCHEMA_COMPLIANCE:
                 check_results.append(
-                    _check_schema_compliance(response, test_case.expected_json_schema)
+                    _check_schema_compliance(json_text, test_case.expected_json_schema)
                 )
             case CheckType.REGEX:
                 check_results.append(_check_regex(response, test_case.regex_patterns))
@@ -337,6 +377,10 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
                     _check_groundedness(
                         response, test_case.context, test_case.groundedness_threshold
                     )
+                )
+            case CheckType.LENGTH:
+                check_results.append(
+                    _check_length(response, test_case.min_words, test_case.max_words)
                 )
 
     failures = [cr for cr in check_results if not cr.passed]
@@ -354,6 +398,7 @@ def evaluate(test_case: TestCase) -> EvaluationResult:
         failure_reasons=failure_reasons,
         duration_ms=round(duration_ms, 3),
         response=response,
+        category=test_case.category,
     )
 
     logger.debug(
@@ -381,5 +426,7 @@ def evaluate_from_request(req: EvaluateRequest) -> EvaluationResult:
         expected_json_schema=req.expected_json_schema,
         similarity_threshold=req.similarity_threshold,
         groundedness_threshold=req.groundedness_threshold,
+        min_words=req.min_words,
+        max_words=req.max_words,
     )
     return evaluate(tc)

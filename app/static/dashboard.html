@@ -8,13 +8,14 @@
 .viz-root{color-scheme:light;
   --surface:#ffffff;--surface-2:#f6f6f6;--surface-3:#ececec;--border:#e3e3e3;--grid:#ededed;
   --text:#191919;--text-2:#666666;--series-1:#257de0;--series-2:#f47230;
-  --good:#0aac23;--good-text:#006c10;--critical:#dc3c3d;--warning:#fbb315;--focus:#257de0}
+  --good:#0aac23;--good-text:#006c10;--critical:#dc3c3d;--warning:#fbb315;--focus:#257de0;
+  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647}
 @media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
   --surface:#191919;--surface-2:#222222;--surface-3:#2c2c2c;--border:#383838;--grid:#2a2a2a;
-  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced}}
+  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}}
 :root[data-theme="dark"] .viz-root{color-scheme:dark;
   --surface:#191919;--surface-2:#222222;--surface-3:#2c2c2c;--border:#383838;--grid:#2a2a2a;
-  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced}
+  --text:#efefef;--text-2:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--good-text:#0aac23;--focus:#338ced;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body.viz-root{font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--surface);color:var(--text)}
@@ -77,6 +78,11 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monosp
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
 @media (max-width:860px){.grid2{grid-template-columns:1fr}header{flex-wrap:wrap}}
 .empty{padding:28px;text-align:center;color:var(--text-2);background:var(--surface-2);border-radius:12px}
+.group{margin-bottom:14px}
+.group-title{font-size:12px;font-weight:600;margin-bottom:4px}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.verdict{background:var(--surface-2);border-radius:12px;padding:12px 16px;margin-bottom:10px;font-size:13px}
+.verdict ul{margin:6px 0 0;padding-left:18px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--surface);padding:8px 14px;border-radius:8px;font-size:13px;display:none;z-index:10}
 </style>
 </head>
@@ -86,6 +92,7 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monosp
   <nav role="tablist" aria-label="Views">
     <button role="tab" data-tab="runs" aria-selected="true">Runs</button>
     <button role="tab" data-tab="compare" aria-selected="false">Compare</button>
+    <button role="tab" data-tab="models" aria-selected="false">Models</button>
     <button role="tab" data-tab="live" aria-selected="false">Live monitor</button>
   </nav>
   <div class="spacer"></div>
@@ -156,6 +163,24 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monosp
     <h2>Resolved</h2>
     <table><thead><tr><th>Case</th><th class="num">Baseline</th><th class="num">Current</th><th>Significance</th><th></th></tr></thead>
       <tbody id="cmp-res"></tbody></table>
+  </section>
+
+  <!-- ============================== MODELS ============================== -->
+  <section id="tab-models" hidden>
+    <div class="panel row">
+      <label class="field">Dataset <select id="bm-dataset"></select></label>
+      <a class="btn" id="bm-html" target="_blank" rel="noopener" hidden>Open HTML report ↗</a>
+      <span class="muted" style="font-size:12px;padding-bottom:8px">Latest live run of each model on the dataset. Create one with <code>python -m app.cli benchmark</code>.</span>
+    </div>
+    <h2>Leaderboard</h2>
+    <table><thead><tr><th class="num">#</th><th>Model</th><th class="num">Pass rate</th><th>95% CI</th>
+      <th class="num">Passed</th><th class="num">Flaky</th><th class="num">Avg latency</th><th class="num">p95 latency</th><th class="num">Tokens</th></tr></thead>
+      <tbody id="bm-lead"></tbody></table>
+    <h2>Pass rate by category</h2>
+    <div class="legend" id="bm-legend"></div>
+    <div id="bm-cats"></div>
+    <h2>Is the difference real?</h2>
+    <div id="bm-pairs"></div>
   </section>
 
   <!-- ============================== LIVE ============================== -->
@@ -329,16 +354,17 @@ function barList(container, items, empty) {
 const tabs = document.querySelectorAll("nav button");
 function showTab(name) {
   tabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-  for (const n of ["runs", "compare", "live"]) $("tab-" + n).hidden = n !== name;
+  for (const n of ["runs", "compare", "models", "live"]) $("tab-" + n).hidden = n !== name;
   location.hash = name;
   if (name === "live") startLive(); else stopLive();
   if (name === "runs") renderTrend();
   if (name === "compare" && !$("cmp-tiles").children.length && runs.length > 1) runCompare();
+  if (name === "models") loadBenchmarks();
 }
 tabs.forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 addEventListener("hashchange", () => {
   const name = location.hash.replace("#", "");
-  if (["runs", "compare", "live"].includes(name) && $("tab-" + name).hidden) showTab(name);
+  if (["runs", "compare", "models", "live"].includes(name) && $("tab-" + name).hidden) showTab(name);
 });
 
 // ---------------------------------------------------------------- theme
@@ -497,6 +523,67 @@ async function runCompare() {
   } catch (e) { toast("Compare failed: " + e.message); }
 }
 
+// ---------------------------------------------------------------- models
+const ms = (x) => (x === null || x === undefined) ? "—" : Math.round(x).toLocaleString() + " ms";
+async function loadBenchmarks() {
+  const sel = $("bm-dataset");
+  try {
+    const ds = await api("/benchmarks/datasets");
+    const cur = sel.value;
+    sel.replaceChildren(...ds.map(d => h("option", { value: d.dataset }, `${d.dataset} · ${d.models} model${d.models === 1 ? "" : "s"}`)));
+    if (!ds.length) {
+      $("bm-lead").replaceChildren(h("tr", {}, h("td", { colspan: 9, class: "muted" }, "No live runs yet.")));
+      return;
+    }
+    sel.value = ds.some(d => d.dataset === cur) ? cur
+      : (ds.slice().sort((a, b) => b.models - a.models)[0].dataset);
+    await renderBenchmark(sel.value);
+  } catch (e) { toast("Could not load benchmarks: " + e.message); }
+}
+$("bm-dataset").addEventListener("change", () => renderBenchmark($("bm-dataset").value));
+
+async function renderBenchmark(dataset) {
+  const rep = await api("/benchmarks?dataset=" + encodeURIComponent(dataset));
+  const link = $("bm-html"); link.href = "/benchmarks.html?dataset=" + encodeURIComponent(dataset); link.hidden = false;
+  // Colour follows the model (stable alphabetical slot), never its rank.
+  const slot = {};
+  [...rep.rows].map(r => r.model).sort().forEach((m, i) => (slot[m] = `var(--s${(i % 8) + 1})`));
+  $("bm-lead").replaceChildren(...rep.rows.map(r => h("tr", {},
+    h("td", { class: "num" }, r.rank),
+    h("td", {}, h("span", { class: "swatch", style: `background:${slot[r.model]}` }), r.model,
+      h("div", { class: "muted", style: "font-size:11px" }, r.run_id)),
+    h("td", { class: "num", style: "font-weight:600" }, pct(r.pass_rate)),
+    h("td", {}, `${pct(r.ci_low)}–${pct(r.ci_high)}`),
+    h("td", { class: "num" }, `${r.passed}/${r.total}`),
+    h("td", { class: "num" }, r.flaky_cases),
+    h("td", { class: "num" }, ms(r.avg_generation_ms)),
+    h("td", { class: "num" }, ms(r.p95_generation_ms)),
+    h("td", { class: "num" }, r.total_tokens === null ? "—" : r.total_tokens.toLocaleString()))));
+
+  $("bm-legend").replaceChildren(...rep.rows.map(r => h("span", {},
+    h("span", { class: "swatch", style: `background:${slot[r.model]}` }), r.model)));
+  $("bm-cats").replaceChildren(...rep.categories.map(cat => h("div", { class: "group" },
+    h("div", { class: "group-title" }, cat.replace(/_/g, " ")),
+    h("div", { class: "bars" }, ...rep.rows.map(r => {
+      const v = r.category_rates[cat];
+      return h("div", { class: "bar-row", title: `${r.model} · ${cat}: ${pct(v)}` },
+        h("div", { class: "name muted" }, r.model),
+        h("div", { class: "bar-track" }, h("div", { class: "bar-fill", style: `width:${Math.max(v > 0 ? 1.5 : 0, (v || 0) * 100)}%;background:${slot[r.model]}` })),
+        h("div", { class: "val" }, pct(v)));
+    })))));
+
+  const caseList = (t, model, cases) => cases.length ? h("div", {},
+    h("div", { style: "margin-top:6px" }, `Questions where ${model} is significantly better (p < ${rep.alpha}):`),
+    h("ul", {}, ...cases.map(c => h("li", {}, `${c.test_case_id} (${(c.category || "").replace(/_/g, " ")}): `
+      + `${t.a} ${pct(c.a_pass_rate)} · ${t.b} ${pct(c.b_pass_rate)} · p=${c.p_value.toFixed(3)}`)))) : null;
+  $("bm-pairs").replaceChildren(...(rep.pairwise.length ? rep.pairwise.map(t => h("div", { class: "verdict" },
+    h("strong", {}, `${t.a} vs ${t.b}: `),
+    `${pct(t.a_pass_rate)} vs ${pct(t.b_pass_rate)}, p = ${t.p_value.toFixed(4)} — `,
+    t.better ? h("strong", {}, `${t.better} is significantly better`) : "no significant difference overall",
+    caseList(t, t.a, t.a_better_cases), caseList(t, t.b, t.b_better_cases)))
+    : [h("p", { class: "muted" }, "Run at least two models on this dataset to compare them.")]));
+}
+
 // ---------------------------------------------------------------- live
 let liveTimer = null;
 function startLive() { refreshLive(); if (!liveTimer) liveTimer = setInterval(refreshLive, 3000); }
@@ -561,7 +648,7 @@ addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout((
 (async () => {
   try { await loadOptions(); await loadRuns(); } catch (e) { toast("Could not load data: " + e.message); }
   const initial = location.hash.replace("#", "");
-  if (["runs", "compare", "live"].includes(initial)) showTab(initial);
+  if (["runs", "compare", "models", "live"].includes(initial)) showTab(initial);
 })();
 </script>
 </body>

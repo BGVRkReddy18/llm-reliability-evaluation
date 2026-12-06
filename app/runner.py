@@ -26,6 +26,7 @@ from app.prompts import PromptTemplate
 from app.provider import LLMProvider, judge_response
 from app.schemas import (
     CaseStat,
+    CategoryStat,
     EvalStatus,
     EvaluationResult,
     RunSummary,
@@ -124,6 +125,23 @@ def _run_one(
     return result
 
 
+def category_breakdown(results: list[EvaluationResult]) -> list[CategoryStat]:
+    """Pass rate with a 95% interval for each category of cases."""
+    by_cat: dict[str, list[EvaluationResult]] = defaultdict(list)
+    for r in results:
+        by_cat[r.category or "general"].append(r)
+    stats = []
+    for cat in sorted(by_cat):
+        rs = by_cat[cat]
+        n_pass = sum(1 for r in rs if r.status == EvalStatus.PASS)
+        lo, hi = wilson_interval(n_pass, len(rs))
+        stats.append(CategoryStat(
+            category=cat, attempts=len(rs), passes=n_pass,
+            pass_rate=round(n_pass / len(rs), 4), ci_low=lo, ci_high=hi,
+        ))
+    return stats
+
+
 def summarize(
     rid: str,
     results: list[EvaluationResult],
@@ -159,6 +177,8 @@ def summarize(
             )
         )
 
+    category_stats = category_breakdown(results)
+
     gen_times = [r.generation_ms for r in results if r.generation_ms is not None]
     usages = [r.token_usage for r in results if r.token_usage]
     costs = [r.cost_usd for r in results if r.cost_usd is not None]
@@ -180,6 +200,7 @@ def summarize(
         pass_rate_ci_high=ci_high,
         flaky_cases=[c.test_case_id for c in case_stats if c.flaky],
         case_stats=case_stats,
+        category_stats=category_stats,
         provider=provider_name,
         dataset=dataset,
         prompt_template=prompt_template,

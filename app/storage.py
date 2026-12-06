@@ -89,7 +89,7 @@ _MIGRATIONS: dict[str, dict[str, str]] = {
 # RunSummary fields stored in runs.meta_json
 _RUN_META_FIELDS = {
     "repeats", "pass_rate_ci_low", "pass_rate_ci_high", "flaky_cases", "case_stats",
-    "provider", "dataset", "prompt_template", "avg_generation_ms", "p95_generation_ms",
+    "category_stats", "provider", "dataset", "prompt_template", "avg_generation_ms", "p95_generation_ms",
     "total_tokens", "total_cost_usd",
 }
 
@@ -172,6 +172,7 @@ class Storage:
             "cost_usd": result.cost_usd,
             "served_model": result.served_model,
             "judge": result.judge.model_dump() if result.judge else None,
+            "category": result.category,
         }
         with self._lock:
             self.conn.execute(
@@ -227,6 +228,10 @@ class Storage:
                 ))
             meta["case_stats"] = stats
             meta["flaky_cases"] = [c.test_case_id for c in stats if c.flaky]
+        if results and not meta.get("category_stats"):
+            from app.runner import category_breakdown  # local: runner imports storage
+
+            meta["category_stats"] = category_breakdown(results)
         return RunSummary(
             run_id=row["run_id"],
             prompt_version=row["prompt_version"],
@@ -283,6 +288,7 @@ class Storage:
                     cost_usd=extra.get("cost_usd"),
                     served_model=extra.get("served_model"),
                     judge=JudgeScore(**judge) if judge else None,
+                    category=extra.get("category"),
                 )
             )
         return results
