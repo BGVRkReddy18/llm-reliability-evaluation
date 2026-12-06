@@ -29,11 +29,18 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from app.benchmark import ModelSpec, dataset_label, run_benchmark
 from app.dataset import load_dataset
 from app.gate import evaluate_gate
 from app.prompts import PromptTemplate
 from app.provider import PROVIDER_NAMES, ProviderError, get_provider
-from app.reports import render_compare_html, render_gate_markdown, render_run_html
+from app.reports import (
+    render_benchmark_html,
+    render_benchmark_markdown,
+    render_compare_html,
+    render_gate_markdown,
+    render_run_html,
+)
 from app.runner import Pricing, execute_run
 from app.schemas import EvalStatus, RegressionReport
 from app.storage import Storage
@@ -107,7 +114,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             pricing=pricing,
             judge=judge,
             judge_min_score=args.judge_min_score,
-            dataset=args.dataset,
+            dataset=dataset_label(args.dataset),
         )
 
         print(f"\n{LINE}")
@@ -248,6 +255,49 @@ def cmd_gate(args: argparse.Namespace) -> None:
         if args.output:
             _write(args.output, json.dumps(gate.model_dump(mode="json"), indent=2))
         sys.exit(0 if gate.passed else 1)
+    finally:
+        storage.close()
+
+
+def cmd_benchmark(args: argparse.Namespace) -> None:
+    """Run several models on one dataset and rank them."""
+    storage = _get_storage()
+    try:
+        try:
+            specs = [ModelSpec.parse(m) for m in args.models]
+        except ProviderError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(2)
+        cases = load_dataset(args.dataset)
+        prompt = PromptTemplate.load(args.prompt) if args.prompt else None
+        pricing = (
+            Pricing(args.price_in, args.price_out)
+            if args.price_in is not None and args.price_out is not None else None
+        )
+        print(f"Benchmarking {len(specs)} model(s) on {len(cases)} cases × {args.repeats} attempts…")
+
+        def done(summary) -> None:
+            print(f"  ✓ {summary.model:<28} {summary.pass_rate * 100:5.1f}%  "
+                  f"({summary.passed}/{summary.total})  run {summary.run_id}")
+
+        try:
+            report = run_benchmark(
+                specs, cases, storage,
+                dataset=dataset_label(args.dataset), prompt=prompt, repeats=args.repeats,
+                concurrency=args.concurrency, run_prefix=args.run_prefix, pricing=pricing,
+                alpha=args.alpha, on_model_done=done,
+            )
+        except ProviderError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(2)
+
+        print("\n" + render_benchmark_markdown(report))
+        if args.html:
+            _write(args.html, render_benchmark_html(report))
+        if args.markdown:
+            _write(args.markdown, render_benchmark_markdown(report))
+        if args.output:
+            _write(args.output, json.dumps(report.model_dump(mode="json"), indent=2))
     finally:
         storage.close()
 
@@ -421,6 +471,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("--html", default=None, help="Write an HTML report here")
     p_gate.add_argument("--output", "-o", default=None, help="Write the gate result as JSON")
 
+    # benchmark
+    p_b = sub.add_parser("benchmark", help="Run several models on one dataset and rank them")
+    p_b.add_argument("--dataset", "-d", required=True)
+    p_b.add_argument("--models", "-m", nargs="+", required=True,
+                     help="provider:model, e.g. ollama:llama3.2 ollama:phi3:mini")
+    p_b.add_argument("--prompt", default=None, help="Prompt template, e.g. prompts/v3.txt")
+    p_b.add_argument("--repeats", "-n", type=int, default=3)
+    p_b.add_argument("--concurrency", "-j", type=int, default=1)
+    p_b.add_argument("--run-prefix", default="bench", help="Run IDs become <prefix>-<model>")
+    p_b.add_argument("--alpha", type=float, default=0.05)
+    p_b.add_argument("--price-in", type=float, default=None)
+    p_b.add_argument("--price-out", type=float, default=None)
+    p_b.add_argument("--html", default=None)
+    p_b.add_argument("--markdown", default=None)
+    p_b.add_argument("--output", "-o", default=None, help="Write the report as JSON")
+
     # list-runs
     sub.add_parser("list-runs", help="List all evaluation runs")
 
@@ -461,6 +527,7 @@ def main() -> None:
         "run": cmd_run,
         "compare": cmd_compare,
         "gate": cmd_gate,
+        "benchmark": cmd_benchmark,
         "list-runs": cmd_list_runs,
         "report": cmd_report,
         "serve": cmd_serve,

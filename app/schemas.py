@@ -35,6 +35,7 @@ class CheckType(str, Enum):
     REGEX = "regex"
     SIMILARITY = "similarity"
     GROUNDEDNESS = "groundedness"
+    LENGTH = "length"
 
 
 class EvalStatus(str, Enum):
@@ -60,6 +61,7 @@ class TestCase(BaseModel):
     actual_response: str | None = Field(default=None, description="Model response to evaluate. May be supplied at eval time.")
     prompt_version: str = Field(default="v1", description="Version tag of the prompt template used.")
     model: str = Field(default="mock", description="Model or provider identifier.")
+    category: str = Field(default="general", min_length=1, description="Skill the case tests, for per-category results.")
 
     # Evaluation settings
     checks: list[CheckType] = Field(default_factory=lambda: [CheckType.NON_EMPTY])
@@ -72,6 +74,12 @@ class TestCase(BaseModel):
     )
     similarity_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     groundedness_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_words: int | None = Field(default=None, ge=0)
+    max_words: int | None = Field(default=None, ge=1)
+    allow_code_fences: bool = Field(
+        default=False,
+        description="Let JSON checks accept a response wrapped in a Markdown code fence.",
+    )
 
     @field_validator("id")
     @classmethod
@@ -154,6 +162,7 @@ class EvaluationResult(BaseModel):
     cost_usd: float | None = Field(default=None, description="Only set when token usage and prices are known.")
     served_model: str | None = Field(default=None, description="Model that actually produced the response.")
     judge: JudgeScore | None = None
+    category: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +177,17 @@ class CaseStat(BaseModel):
     passes: int
     pass_rate: float
     flaky: bool = Field(description="True when the case both passed and failed across attempts.")
+
+
+class CategoryStat(BaseModel):
+    """Pass rate of one category of cases within a run."""
+
+    category: str
+    attempts: int
+    passes: int
+    pass_rate: float
+    ci_low: float
+    ci_high: float
 
 
 class RunSummary(BaseModel):
@@ -195,6 +215,7 @@ class RunSummary(BaseModel):
     pass_rate_ci_high: float | None = None
     flaky_cases: list[str] = Field(default_factory=list)
     case_stats: list[CaseStat] = Field(default_factory=list)
+    category_stats: list[CategoryStat] = Field(default_factory=list)
     provider: str | None = None
     dataset: str | None = None
     prompt_template: str | None = None
@@ -326,6 +347,8 @@ class EvaluateRequest(BaseModel):
     expected_json_schema: dict[str, Any] | None = None
     similarity_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     groundedness_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_words: int | None = Field(default=None, ge=0)
+    max_words: int | None = Field(default=None, ge=1)
 
 
 class ErrorResponse(BaseModel):

@@ -1,0 +1,129 @@
+{
+  "dataset": "datasets/bench/cases.jsonl",
+  "prompt_version": "v3",
+  "alpha": 0.05,
+  "categories": [
+    "abstention",
+    "extraction",
+    "grounded_qa",
+    "instruction_following",
+    "reasoning",
+    "structured_output"
+  ],
+  "rows": [
+    {
+      "rank": 1,
+      "run_id": "bench-v3-ollama-llama3.2",
+      "model": "ollama/llama3.2",
+      "pass_rate": 0.9561,
+      "ci_low": 0.9187,
+      "ci_high": 0.9767,
+      "passed": 196,
+      "total": 205,
+      "repeats": 5,
+      "flaky_cases": 2,
+      "avg_generation_ms": 837.87,
+      "p95_generation_ms": 2069.853,
+      "total_tokens": 29931,
+      "total_cost_usd": null,
+      "category_rates": {
+        "abstention": 1.0,
+        "extraction": 1.0,
+        "grounded_qa": 1.0,
+        "instruction_following": 1.0,
+        "reasoning": 0.7,
+        "structured_output": 1.0
+      },
+      "timestamp": "2026-12-06T05:45:10.818790+00:00"
+    },
+    {
+      "rank": 2,
+      "run_id": "bench-v3-ollama-phi3-mini",
+      "model": "ollama/phi3:mini",
+      "pass_rate": 0.7902,
+      "ci_low": 0.7294,
+      "ci_high": 0.8404,
+      "passed": 162,
+      "total": 205,
+      "repeats": 5,
+      "flaky_cases": 7,
+      "avg_generation_ms": 2747.647,
+      "p95_generation_ms": 4941.109,
+      "total_tokens": 34915,
+      "total_cost_usd": null,
+      "category_rates": {
+        "abstention": 1.0,
+        "extraction": 0.84,
+        "grounded_qa": 0.96,
+        "instruction_following": 0.95,
+        "reasoning": 0.8,
+        "structured_output": 0.0333
+      },
+      "timestamp": "2026-12-06T05:49:52.735674+00:00"
+    }
+  ],
+  "pairwise": [
+    {
+      "a": "ollama/llama3.2",
+      "b": "ollama/phi3:mini",
+      "a_pass_rate": 0.9561,
+      "b_pass_rate": 0.7902,
+      "p_value": 0.0,
+      "significant": true,
+      "better": "ollama/llama3.2",
+      "a_better_cases": [
+        {
+          "test_case_id": "ex-01",
+          "category": "extraction",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.2,
+          "p_value": 0.0476
+        },
+        {
+          "test_case_id": "js-01",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.0,
+          "p_value": 0.0079
+        },
+        {
+          "test_case_id": "js-02",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.0,
+          "p_value": 0.0079
+        },
+        {
+          "test_case_id": "js-03",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.0,
+          "p_value": 0.0079
+        },
+        {
+          "test_case_id": "js-04",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.0,
+          "p_value": 0.0079
+        },
+        {
+          "test_case_id": "js-05",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.0,
+          "p_value": 0.0079
+        },
+        {
+          "test_case_id": "js-06",
+          "category": "structured_output",
+          "a_pass_rate": 1.0,
+          "b_pass_rate": 0.2,
+          "p_value": 0.0476
+        }
+      ],
+      "b_better_cases": []
+    }
+  ],
+  "generated_at": "2026-12-06T05:50:32.902063+00:00"
+}

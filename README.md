@@ -1,10 +1,10 @@
 # LLM Checkpoint — Testing, Regression Detection & Live Monitoring for LLM Apps
 
-LLM Checkpoint catches it when an AI application gets worse. It sends a test set to a real model, grades every answer with deterministic checks, decides with statistics whether a change made things worse or the difference is just noise, blocks the pull request in CI if it did, and keeps grading live production traffic afterwards.
+LLM Checkpoint catches it when an AI application gets worse. It sends a test set to a real model, grades every answer with deterministic checks, decides with statistics whether a change made things worse or the difference is just noise, blocks the pull request in CI if it did, and keeps grading live production traffic afterwards. It can also benchmark several models against each other on the same questions.
 
 ```
  prompts/v2.txt ─┐
-                 ├─► model (Ollama / OpenAI-compatible / Claude / mock) ─► 9 checks ─► SQLite
+                 ├─► model (Ollama / OpenAI-compatible / Claude / mock) ─► 10 checks ─► SQLite
  datasets/*.jsonl┘          × N attempts per case, in parallel                          │
                                                                                          ▼
       dashboard  ◄──  regression report (Fisher exact / z-test)  ──►  CI quality gate (exit 1)
@@ -12,9 +12,9 @@ LLM Checkpoint catches it when an AI application gets worse. It sends a test set
  your production app ──► POST /monitor/events ──► rolling pass rate ──► alert + webhook ─┘
 ```
 
-![Dashboard: runs view for phi3:mini, with pass rate and confidence interval, latency, tokens, per-case pass rates, and each failure next to the model's actual response](docs/images/dashboard-runs.png)
+![Models view: llama3.2 against phi3:mini on 41 questions, with a leaderboard, pass rate by category and significance tests](docs/images/dashboard-models.png)
 
-*The Runs view after testing `phi3:mini` with two prompt versions. The shorter prompt (v2) made the model wrap its JSON in code fences, so `live-005` fails on every attempt. See [the results](#real-model-results-phi3mini-via-ollama).*
+*`llama3.2` against `phi3:mini` on 41 questions × 5 attempts, run locally through Ollama. llama3.2 wins 95.6% to 79.0% (p < 0.0001), but almost all of the gap is one skill: phi3 wraps JSON in Markdown code fences. See [the benchmark](#benchmark-llama32-vs-phi3mini).*
 
 ## Why
 
@@ -31,15 +31,17 @@ LLM output changes when you edit a prompt, switch models or a provider updates o
 |---|---|
 | **Live evaluation** | Ollama, any OpenAI-compatible API (OpenAI, vLLM, LM Studio, llama.cpp), Claude via the official Anthropic SDK, and a deterministic mock with tunable flakiness for offline demos |
 | **Prompt versioning** | `prompts/<version>.txt` templates with `{input}` / `{context}`; each run stores the version and a fingerprint of the template text |
-| **9 checks** | non-empty, valid JSON, required keywords, required fields, abstention, schema compliance, **regex**, **similarity** (token F1 vs a reference answer), **groundedness** (share of answer terms found in the context) |
+| **10 checks** | non-empty, valid JSON, required keywords, required fields, abstention, schema compliance, **regex**, **similarity** (token F1 vs a reference answer), **groundedness** (share of answer terms found in the context), **length** (word limits). JSON checks can optionally accept Markdown code fences |
+| **Model benchmarking** | `llm-checkpoint benchmark` runs several models on one dataset and ranks them with confidence intervals, per-category scores, latency and tokens, and pairwise significance tests that name the questions where one model is reliably better |
+| **Categories** | Tag each case with the skill it tests (grounded QA, abstention, structured output, …) to get pass rates per category |
 | **Repeats & statistics** | `--repeats N` per case, Wilson 95% confidence intervals, flaky-case detection, per-case Fisher exact test, run-level two-proportion z-test |
 | **Cost & latency** | Real token usage from providers (never estimated), cost from your prices, mean and p95 model latency |
 | **LLM-as-judge** | Optional 1–5 scoring of relevance, groundedness and instruction-following; can fail cases under a minimum score |
 | **CI quality gate** | `llm-checkpoint gate` exits 1 on regressions, a pass-rate floor, a maximum drop or new flaky cases; writes a GitHub job summary |
 | **Reports** | Self-contained HTML run and comparison reports, JSON exports, Markdown gate summaries |
-| **Dashboard** | Run trend with confidence band, per-case pass rates, failures with the model's actual response, side-by-side comparison, live monitor; light and dark themes; no external assets |
+| **Dashboard** | Run trend with confidence band, per-case pass rates, failures with the model's actual response, side-by-side comparison, model leaderboard with per-category bars, live monitor; light and dark themes; no external assets |
 | **Real-time monitoring** | `POST /monitor/events` grades production traffic as it happens; rolling pass rate, latency, failure breakdown, alerts to logs, the dashboard and a webhook |
-| **Offline-first** | All 116 tests and the mock workflow run without API keys, internet or a running model |
+| **Offline-first** | All 135 tests and the mock workflow run without API keys, internet or a running model |
 
 ## Quick start
 
@@ -48,7 +50,7 @@ python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # optional
 
-python -m pytest -q             # 116 passed
+python -m pytest -q             # 135 passed
 ```
 
 ### 1. Replay stored responses (deterministic)
@@ -119,19 +121,34 @@ Overall  : -26.2 pts, p=0.000
 
 With `--fail-on significant`, a single case slipping from 10/10 to 8/10 is treated as possible noise. A broad, significant drop across the run still fails the gate. Runs with one attempt per case cannot be tested statistically, so their regressions always count.
 
-### 4. Dashboard and API
+### 4. Benchmark several models
+
+```bash
+ollama pull llama3.2
+python -m app.cli benchmark -d datasets/bench/cases.jsonl \
+    -m ollama:llama3.2 ollama:phi3:mini --prompt prompts/v3.txt -n 5 -j 2 \
+    --html reports/benchmark.html --markdown reports/benchmark.md
+```
+
+Models are named `provider:model`, so any mix works, for example `ollama:llama3.2 openai:<model> anthropic:claude-opus-5-5`. The command prints a leaderboard, a per-category table and pairwise significance tests, and saves one run per model, so each can be inspected or gated like any other run.
+
+### 5. Dashboard and API
 
 ```bash
 python -m app.cli serve          # http://127.0.0.1:8000  (API docs at /docs)
 ```
 
-From the dashboard you can start replay or live runs, inspect the trend and per-case pass rates, read each failure next to the model's actual response, compare two runs with the gate verdict, and watch the live monitor.
+From the dashboard you can start replay or live runs, inspect the trend and per-case pass rates, read each failure next to the model's actual response, compare two runs with the gate verdict, rank models, and watch the live monitor.
+
+![Runs view: phi3:mini, with pass rate and confidence interval, latency, tokens, per-case pass rates, and each failure next to the model's actual response](docs/images/dashboard-runs.png)
+
+*The Runs view for a `phi3:mini` run. The shorter prompt (v2) made the model wrap its JSON in code fences, so `live-005` fails on every attempt.*
 
 ![Compare view: phi3-v1 against phi3-v2, with pass rates, regressions, resolved cases and a significance test for each](docs/images/dashboard-compare.png)
 
 *Comparing the two phi3 runs. The dashboard gates with `--fail-on significant`. With only 3 attempts per question, even a 3/3 → 0/3 drop gives p = 0.10, so the gate passes. The default `--fail-on any` mode fails this change. Use more repeats for statistical gating.*
 
-### 5. Real-time monitoring
+### 6. Real-time monitoring
 
 Send each production interaction to the API, either raw:
 
@@ -164,7 +181,63 @@ python -m app.cli simulate --events 200 --degrade-after 120 --app support-bot
 
 *The live monitor after the `simulate` command above. This is **simulated** traffic: quality is healthy for 120 events, then degrades, the rolling pass rate crosses the 80% threshold, and the alert fires.*
 
-## Real-model results: phi3:mini via Ollama
+## Benchmark: llama3.2 vs phi3:mini
+
+Both models ran locally through Ollama on a MacBook, on the 41 questions in [`datasets/bench`](datasets/bench/cases.jsonl), with 5 attempts per question (205 answers per model) and prompt [v3](prompts/v3.txt). The questions cover six skills:
+
+| Category | Questions | What it tests |
+|---|---|---|
+| grounded_qa | 10 | Answer using only the given context |
+| abstention | 6 | Say "I can't tell" when the context lacks the answer |
+| structured_output | 6 | Return valid JSON with the requested keys and types |
+| instruction_following | 8 | Exact formats: one word, a numbered list, a word limit, "OK and nothing else" |
+| reasoning | 6 | Arithmetic, time and percentage word problems |
+| extraction | 5 | Pull an email, date, number or code out of text |
+
+### Results
+
+| # | Model | Pass rate | 95% CI | Flaky questions | Avg latency | p95 latency | Tokens |
+|---|---|---|---|---|---|---|---|
+| 1 | `llama3.2` (3B) | **95.6%** (196/205) | 91.9–97.7% | 2 | **838 ms** | 2,070 ms | 29,931 |
+| 2 | `phi3:mini` (3.8B) | **79.0%** (162/205) | 72.9–84.0% | 7 | 2,748 ms | 4,941 ms | 34,915 |
+
+| Category | llama3.2 | phi3:mini |
+|---|---|---|
+| grounded_qa | 100% | 96% |
+| abstention | 100% | 100% |
+| structured_output | **100%** | **3.3%** |
+| instruction_following | 100% | 95% |
+| reasoning | 70% | 80% |
+| extraction | 100% | 84% |
+
+**llama3.2 is significantly better overall** (two-proportion z-test, p < 0.0001), and it is 3.3× faster. The more useful finding is *where* the gap comes from:
+
+| Comparison | llama3.2 | phi3:mini | p-value | Verdict |
+|---|---|---|---|---|
+| All 41 questions (strict JSON) | 95.6% | 79.0% | < 0.0001 | significant |
+| JSON checks accept code fences | 95.6% | 90.7% | 0.050 | borderline |
+| Excluding structured output | 94.9% | 92.0% | 0.28 | not significant |
+| Reasoning only | 70% | 80% | 0.55 | not significant |
+
+- **The headline gap is mostly a formatting habit.** phi3 wrapped almost every JSON answer in ```` ```json ```` fences, which strict parsing rejects. With fences allowed (`allow_code_fences`), its JSON score goes from 3.3% to 83%. Outside structured output, the two models are statistically indistinguishable on this set. If your app strips code fences or uses a JSON mode, phi3 is much closer than the headline suggests.
+- **phi3 still produced some broken JSON.** Even inside the fences, one question produced invalid values such as `"year": 2 end` on 4 of 5 attempts.
+- **phi3 corrupts copied text.** Asked for an email address in the context, it returned `billing@acme-exampleterm.com` on 4 of 5 attempts. llama3.2 got it right every time.
+- **llama3.2 is consistently wrong on one sum.** It priced an 800-rupee shirt at 25% off as **625** on all 5 attempts, and gave 15:15 instead of 17:15 for a train arrival on 3 of 5. Consistent errors don't show up as flaky; only the pass rate catches them.
+- **phi3 wins on reasoning, but not significantly.** 80% vs 70% with 30 answers each gives p = 0.55. With this sample, it could be noise.
+- **The benchmark found a bug in the tool.** llama3.2's refusal *"I couldn't determine the answer"* wasn't recognised by the abstention check. The phrasing was added, and the stored answers were re-scored without new model calls. Only those 2 results changed, raising llama3.2 from 94.6% to 95.6%.
+
+Reproduce the run:
+
+```bash
+python -m app.cli benchmark -d datasets/bench/cases.jsonl -m ollama:llama3.2 ollama:phi3:mini \
+    --prompt prompts/v3.txt -n 5 -j 2 --run-prefix bench-v3
+```
+
+Raw results are in [`docs/results/`](docs/results/): the leaderboard as JSON and Markdown, and all 410 answers with their scores, so every number above can be checked.
+
+These are two small models on 41 hand-written questions, run once on one machine. Treat them as a demonstration of the method, not a general ranking.
+
+## Prompt regression: phi3:mini, prompt v1 vs v2
 
 A first real-model run used `phi3:mini` (3.8B parameters) running locally through Ollama, on the 8 questions in `datasets/live`, with 3 attempts per question. The two prompts differ by one instruction: [v2](prompts/v2.txt) asks for "one short sentence".
 
@@ -230,6 +303,9 @@ Gate options:
 | `regex` | every pattern matches | `regex_patterns` |
 | `similarity` | token F1 against the reference answer ≥ threshold | `expected_response`, `similarity_threshold` (0.6) |
 | `groundedness` | share of the answer's content words found in the context ≥ threshold | `context`, `groundedness_threshold` (0.5) |
+| `length` | the word count is within limits | `min_words`, `max_words` |
+
+Set `"allow_code_fences": true` on a case to let `valid_json`, `required_fields` and `schema_compliance` accept JSON wrapped in a Markdown code fence. Set `"category"` to group results by skill.
 
 ## Datasets and prompts
 
@@ -248,6 +324,7 @@ Test cases are JSONL, one per line, validated with Pydantic:
 |---|---|
 | `datasets/v1`, `datasets/v2` | Stored responses: replay mode and the regression demo |
 | `datasets/live` | Questions only: for live model runs |
+| `datasets/bench` | 41 categorised questions: for model benchmarks |
 
 Never edit a published version in place. Add `datasets/v3/` or `prompts/v3.txt`, so old runs stay comparable.
 
@@ -278,6 +355,7 @@ Never edit a published version in place. Add `datasets/v3/` or `prompts/v3.txt`,
 | `GET /runs/{id}/gate/{baseline}` | Gate decision |
 | `GET /runs/{id}/report.html`, `GET /runs/{id}/compare/{baseline}.html` | HTML reports |
 | `GET /datasets` | Available datasets, prompts and providers |
+| `GET /benchmarks?dataset=…`, `GET /benchmarks.html?dataset=…`, `GET /benchmarks/datasets` | Model leaderboard for a dataset |
 | `POST /monitor/events`, `GET /monitor/stats`, `GET /monitor/apps` | Live monitoring |
 
 `POST /runs` only accepts dataset and prompt paths inside `datasets/` and `prompts/`.
@@ -287,8 +365,9 @@ Never edit a published version in place. Add `datasets/v3/` or `prompts/v3.txt`,
 ```
 app/
 ├── main.py               # FastAPI app: runs, gate, reports, monitoring, dashboard
-├── cli.py                # run · compare · gate · report · list-runs · serve · simulate
+├── cli.py                # run · compare · gate · report · list-runs · serve · simulate · benchmark
 ├── runner.py             # live/replay engine: repeats, concurrency, cost, judge
+├── benchmark.py          # multi-model leaderboard and pairwise significance tests
 ├── evaluator.py          # the 9 deterministic checks
 ├── stats.py              # Wilson interval, Fisher exact, two-proportion z-test
 ├── storage.py            # SQLite persistence, migrations, statistical comparison
@@ -302,7 +381,7 @@ app/
 ├── dataset.py            # JSONL loader
 ├── schemas.py            # Pydantic models
 └── static/dashboard.html # dashboard (vanilla JS + SVG, no external assets)
-datasets/{v1,v2,live}/    prompts/{v1,v2}.txt    tests/    docs/images/    .github/workflows/ci.yml
+datasets/{v1,v2,live,bench}/    prompts/{v1,v2,v3}.txt    tests/    docs/images/    .github/workflows/ci.yml
 ```
 
 ## Known limitations

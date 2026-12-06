@@ -28,13 +28,14 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+from app.benchmark import BenchmarkReport, build_report, latest_runs_per_model
 from app.dataset import load_dataset
 from app.evaluator import evaluate_from_request
 from app.gate import evaluate_gate
 from app.monitor import Monitor
 from app.prompts import PromptTemplate
 from app.provider import PROVIDER_NAMES, ProviderError, get_provider
-from app.reports import render_compare_html, render_run_html
+from app.reports import render_benchmark_html, render_compare_html, render_run_html
 from app.runner import Pricing, execute_run
 from app.schemas import (
     EvaluateRequest,
@@ -269,6 +270,41 @@ def run_report_html(run_id: str) -> HTMLResponse:
 @app.get("/runs/{run_id}/compare/{baseline_run_id}.html", response_class=HTMLResponse)
 def compare_report_html(run_id: str, baseline_run_id: str) -> HTMLResponse:
     return HTMLResponse(render_compare_html(_compare(baseline_run_id, run_id)))
+
+
+# ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+
+@app.get("/benchmarks/datasets")
+def benchmark_datasets() -> list[dict[str, object]]:
+    """Datasets with live runs, and how many models were run on each."""
+    models: dict[str, set[str]] = {}
+    for r in storage.list_runs():
+        if r.dataset and r.provider:
+            models.setdefault(r.dataset, set()).add(r.model)
+    return [{"dataset": d, "models": len(m)} for d, m in sorted(models.items())]
+
+
+@app.get("/benchmarks", response_model=BenchmarkReport)
+def benchmark(
+    dataset: str,
+    prompt_version: str | None = None,
+    alpha: float = Query(0.05, gt=0, lt=1),
+) -> BenchmarkReport:
+    """Leaderboard of the latest run of each model on *dataset*."""
+    runs = latest_runs_per_model(storage, dataset=dataset, prompt_version=prompt_version)
+    if not runs:
+        raise HTTPException(status_code=404, detail=f"No live runs for dataset {dataset}")
+    return build_report(runs, alpha=alpha)
+
+
+@app.get("/benchmarks.html", response_class=HTMLResponse)
+def benchmark_html(dataset: str, prompt_version: str | None = None) -> HTMLResponse:
+    runs = latest_runs_per_model(storage, dataset=dataset, prompt_version=prompt_version)
+    if not runs:
+        raise HTTPException(status_code=404, detail=f"No live runs for dataset {dataset}")
+    return HTMLResponse(render_benchmark_html(build_report(runs)))
 
 
 # ---------------------------------------------------------------------------

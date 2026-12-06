@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from html import escape
 
+from typing import TYPE_CHECKING
+
 from app.schemas import EvalStatus, GateResult, RegressionReport, RunSummary
+
+if TYPE_CHECKING:
+    from app.benchmark import BenchmarkReport
 
 _CSS = """
 :root{color-scheme:light;--surface:#ffffff;--surface-2:#f6f6f6;--border:#e3e3e3;
@@ -33,6 +38,9 @@ th{color:var(--text-2);font-weight:500}
 .pass{color:var(--good-text)}.fail,.error{color:var(--critical)}
 .bar{background:var(--surface-2);border-radius:4px;height:8px;width:120px;display:inline-block;vertical-align:middle;margin-right:8px}
 .bar>span{display:block;height:8px;border-radius:4px;background:var(--series-1)}
+.cell{font-variant-numeric:tabular-nums;white-space:nowrap}
+.best{font-weight:700}
+.num{text-align:right;font-variant-numeric:tabular-nums}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monospace,Menlo,monospace;color:var(--text-2)}
 .banner{padding:12px 16px;border-radius:10px;margin:0 0 24px;font-weight:600;background:var(--surface-2)}
 .banner.ok{border-left:4px solid var(--good)}.banner.bad{border-left:4px solid var(--critical)}
@@ -111,9 +119,22 @@ def render_run_html(run: RunSummary) -> str:
             run.dataset or "", run.timestamp,
         ] if x
     )
+    cat_html = ""
+    if len(run.category_stats) > 1:
+        cat_rows = "".join(
+            f"<tr><td>{escape(c.category)}</td>"
+            f"<td><span class='bar'><span style='width:{c.pass_rate * 100:.0f}%'></span></span>"
+            f"{_pct(c.pass_rate)}</td><td>{_pct(c.ci_low)}–{_pct(c.ci_high)}</td>"
+            f"<td>{c.passes}/{c.attempts}</td></tr>"
+            for c in run.category_stats
+        )
+        cat_html = (
+            "<h2>Pass rate by category</h2><table><thead><tr><th>Category</th><th>Pass rate</th>"
+            f"<th>95% CI</th><th>Passes</th></tr></thead><tbody>{cat_rows}</tbody></table>"
+        )
     body = (
         f"<h1>Run {escape(run.run_id)}</h1><p class='sub'>{meta}</p>"
-        f"<div class='tiles'>{''.join(tiles)}</div>"
+        f"<div class='tiles'>{''.join(tiles)}</div>{cat_html}"
         "<h2>Pass rate by case</h2>"
         "<table><thead><tr><th>Case</th><th>Pass rate</th><th>Passes</th><th></th></tr></thead>"
         f"<tbody>{case_rows}</tbody></table>"
@@ -207,4 +228,94 @@ def render_gate_markdown(gate: GateResult) -> str:
                     f"| `{it.test_case_id}` | {_pct(it.baseline_pass_rate)} → "
                     f"{_pct(it.current_pass_rate)} | {sig} | {reasons} |"
                 )
+    return "\n".join(lines) + "\n"
+
+
+def _ms(x: float | None) -> str:
+    return "—" if x is None else f"{x:,.0f} ms"
+
+
+def render_benchmark_html(report: "BenchmarkReport") -> str:
+    """Leaderboard, per-category matrix and pairwise significance tests."""
+    rows = report.rows
+    lead = "".join(
+        f"<tr><td class='num'>{r.rank}</td><td><strong>{escape(r.model)}</strong><br>"
+        f"<small class='sub'>{escape(r.run_id)}</small></td>"
+        f"<td><span class='bar'><span style='width:{r.pass_rate * 100:.0f}%'></span></span>"
+        f"<span class='cell'>{_pct(r.pass_rate)}</span></td>"
+        f"<td class='cell'>{_pct(r.ci_low)}–{_pct(r.ci_high)}</td>"
+        f"<td class='num'>{r.passed}/{r.total}</td><td class='num'>{r.flaky_cases}</td>"
+        f"<td class='num'>{_ms(r.avg_generation_ms)}</td><td class='num'>{_ms(r.p95_generation_ms)}</td>"
+        f"<td class='num'>{'—' if r.total_tokens is None else f'{r.total_tokens:,}'}</td></tr>"
+        for r in rows
+    )
+
+    def cat_cell(cat: str, r) -> str:
+        rate = r.category_rates.get(cat)
+        best = max((x.category_rates.get(cat, -1) for x in rows), default=-1)
+        cls = " best" if rate is not None and rate == best and len(rows) > 1 else ""
+        return f"<td class='num{cls}'>{_pct(rate)}</td>"
+
+    head = "".join(f"<th class='num'>{escape(r.model)}</th>" for r in rows)
+    matrix = "".join(
+        f"<tr><td>{escape(cat)}</td>{''.join(cat_cell(cat, r) for r in rows)}</tr>"
+        for cat in report.categories
+    )
+
+    pair_html = []
+    for t in report.pairwise:
+        verdict = (
+            f"<strong>{escape(t.better)}</strong> is significantly better"
+            if t.better else "No significant difference"
+        )
+        items = []
+        for model, cases in ((t.a, t.a_better_cases), (t.b, t.b_better_cases)):
+            if cases:
+                lis = "".join(
+                    f"<li><code>{escape(c.test_case_id)}</code> ({escape(c.category or '')}): "
+                    f"{_pct(c.a_pass_rate)} vs {_pct(c.b_pass_rate)}, p={c.p_value:.3f}</li>"
+                    for c in cases
+                )
+                items.append(f"<p>Cases where <strong>{escape(model)}</strong> wins:</p><ul>{lis}</ul>")
+        pair_html.append(
+            f"<h3>{escape(t.a)} vs {escape(t.b)}</h3>"
+            f"<p>{_pct(t.a_pass_rate)} vs {_pct(t.b_pass_rate)} · p = {t.p_value:.4f} "
+            f"(two-proportion z-test, α = {report.alpha}) · {verdict}</p>" + "".join(items)
+        )
+
+    meta = " · ".join(escape(x) for x in [
+        report.dataset or "", f"prompt {report.prompt_version}" if report.prompt_version else "",
+        f"{rows[0].repeats} attempts per case" if rows else "",
+    ] if x)
+    body = (
+        f"<h1>Model benchmark</h1><p class='sub'>{meta}</p>"
+        "<h2>Leaderboard</h2><table><thead><tr><th class='num'>#</th><th>Model</th><th>Pass rate</th>"
+        "<th>95% CI</th><th class='num'>Passed</th><th class='num'>Flaky</th>"
+        "<th class='num'>Avg latency</th><th class='num'>p95 latency</th><th class='num'>Tokens</th>"
+        f"</tr></thead><tbody>{lead}</tbody></table>"
+        f"<h2>Pass rate by category</h2><table><thead><tr><th>Category</th>{head}</tr></thead>"
+        f"<tbody>{matrix}</tbody></table>"
+        "<h2>Pairwise comparison</h2>" + "".join(pair_html)
+    )
+    return _page("LLM Checkpoint — model benchmark", body)
+
+
+def render_benchmark_markdown(report: "BenchmarkReport") -> str:
+    lines = ["| # | Model | Pass rate | 95% CI | Passed | Flaky | Avg latency | Tokens |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in report.rows:
+        tokens = "—" if r.total_tokens is None else f"{r.total_tokens:,}"
+        lines.append(
+            f"| {r.rank} | `{r.model}` | **{_pct(r.pass_rate)}** | {_pct(r.ci_low)}–{_pct(r.ci_high)} | "
+            f"{r.passed}/{r.total} | {r.flaky_cases} | {_ms(r.avg_generation_ms)} | {tokens} |"
+        )
+    if report.categories and report.rows:
+        lines += ["", "| Category | " + " | ".join(f"`{r.model}`" for r in report.rows) + " |",
+                  "|---|" + "---|" * len(report.rows)]
+        for cat in report.categories:
+            lines.append(f"| {cat} | " + " | ".join(_pct(r.category_rates.get(cat)) for r in report.rows) + " |")
+    for t in report.pairwise:
+        verdict = f"**{t.better}** is significantly better" if t.better else "no significant difference"
+        lines += ["", f"`{t.a}` vs `{t.b}`: {_pct(t.a_pass_rate)} vs {_pct(t.b_pass_rate)}, "
+                      f"p = {t.p_value:.4f}, {verdict}."]
     return "\n".join(lines) + "\n"
