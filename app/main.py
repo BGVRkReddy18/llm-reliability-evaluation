@@ -24,12 +24,13 @@ from pathlib import Path
 from typing import AsyncGenerator, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.benchmark import BenchmarkReport, build_report, latest_runs_per_model
 from app.dataset import load_dataset
+from app.demo import demo_mode_enabled, prepare_demo
 from app.evaluator import evaluate_from_request
 from app.gate import evaluate_gate
 from app.monitor import Monitor
@@ -70,11 +71,18 @@ _db_path = os.getenv("DATABASE_PATH", "data/llm_checkpoint.db")
 storage = Storage(db_path=_db_path)
 monitor = Monitor(storage)
 
+# Read-only public demo: every request that would change data is refused.
+DEMO_MODE = demo_mode_enabled()
+REPO_URL = os.getenv("REPO_URL", "")
+_READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     storage.connect()
-    logger.info("LLM Checkpoint API started")
+    if DEMO_MODE:
+        prepare_demo(storage, monitor)
+    logger.info("LLM Checkpoint API started%s", " in read-only demo mode" if DEMO_MODE else "")
     yield
     storage.close()
     logger.info("LLM Checkpoint API stopped")
@@ -86,6 +94,17 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def read_only_in_demo(request: Request, call_next):
+    if DEMO_MODE and request.method not in _READ_ONLY_METHODS:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "This is a read-only demo. Run LLM Checkpoint locally to start runs "
+                               "or send data."},
+        )
+    return await call_next(request)
 
 
 def _resolve_inside(base: Path, relative: str, suffix: str) -> Path:
@@ -107,6 +126,12 @@ def _resolve_inside(base: Path, relative: str, suffix: str) -> Path:
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
     return FileResponse(DASHBOARD, media_type="text/html")
+
+
+@app.get("/config")
+def config() -> dict[str, object]:
+    """What the dashboard needs to know about this deployment."""
+    return {"demo_mode": DEMO_MODE, "version": app.version, "repo_url": REPO_URL or None}
 
 
 @app.get("/health")

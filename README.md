@@ -41,7 +41,8 @@ LLM output changes when you edit a prompt, switch models or a provider updates o
 | **Reports** | Self-contained HTML run and comparison reports, JSON exports, Markdown gate summaries |
 | **Dashboard** | Run trend with confidence band, per-case pass rates, failures with the model's actual response, side-by-side comparison, model leaderboard with per-category bars, live monitor; light and dark themes; no external assets |
 | **Real-time monitoring** | `POST /monitor/events` grades production traffic as it happens; rolling pass rate, latency, failure breakdown, alerts to logs, the dashboard and a webhook |
-| **Offline-first** | All 135 tests and the mock workflow run without API keys, internet or a running model |
+| **Deployable demo** | `DEMO_MODE=true` serves a read-only dashboard preloaded with real results; a Dockerfile and a one-command Hugging Face Spaces deploy |
+| **Offline-first** | All 148 tests and the mock workflow run without API keys, internet or a running model |
 
 ## Quick start
 
@@ -50,7 +51,7 @@ python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # optional
 
-python -m pytest -q             # 135 passed
+python -m pytest -q             # 148 passed
 ```
 
 ### 1. Replay stored responses (deterministic)
@@ -276,6 +277,38 @@ What the runs showed:
 
 These are small samples from one run on one machine. Treat them as an illustration of the workflow, not a benchmark of phi3.
 
+## Deployment: a read-only public demo
+
+The app can be hosted publicly as a **read-only demo**. With `DEMO_MODE=true`:
+
+- every request that would change data (`POST`, `DELETE`, and so on) gets `403`, so visitors can look at everything but cannot start runs, delete results or send monitoring data;
+- on startup the app loads [`demo/seed.json`](demo/seed.json), a snapshot of the real llama3.2 vs phi3:mini runs, plus clearly labelled *simulated* monitoring traffic;
+- the dashboard hides the run form, shows a banner explaining the demo, and opens on the Models tab.
+
+Run the demo container locally:
+
+```bash
+docker build -t llm-checkpoint .
+docker run --rm -p 7860:7860 llm-checkpoint        # http://localhost:7860
+```
+
+Deploy it to a free [Hugging Face Space](https://huggingface.co/spaces):
+
+```bash
+hf auth login                                        # once, with a token that has write access
+scripts/deploy_huggingface.sh <hf-username>/llm-checkpoint
+```
+
+The script creates the Space if needed (public, Docker), uploads only what the container needs, and gives the Space its own README from [`deploy/huggingface/README.md`](deploy/huggingface/README.md). Hugging Face builds the image in a few minutes.
+
+To refresh the demo data from your local runs:
+
+```bash
+python -m app.demo export <run_id> [<run_id> ...]
+```
+
+Model calls do not run in the demo: the models ran locally through Ollama, and free hosting cannot serve them. The hosted app shows those saved results.
+
 ## CI integration
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the unit tests on Python 3.11–3.13, then runs a baseline and a candidate prompt and gates the candidate. Reports are uploaded as build artifacts and the verdict appears in the job summary. It uses the mock provider by default. To gate a real model, set `PROVIDER` and add the matching secret (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`).
@@ -342,12 +375,15 @@ Never edit a published version in place. Add `datasets/v3/` or `prompts/v3.txt`,
 | `ANTHROPIC_FALLBACKS` | `on` | Server-side refusal fallbacks; the model that actually answered is recorded per result. Set `off` to evaluate the chosen model strictly |
 | `MONITOR_WINDOW` / `MONITOR_ALERT_THRESHOLD` / `MONITOR_MIN_EVENTS` | `100` / `0.8` / `10` | Alerting |
 | `MONITOR_WEBHOOK_URL` | — | Where alerts are POSTed |
+| `DEMO_MODE` | `false` | Read-only public demo; loads `demo/seed.json` on startup |
+| `REPO_URL` | — | Link shown in the demo banner |
 
 ## API
 
 | Method & path | Purpose |
 |---|---|
 | `GET /` | Dashboard |
+| `GET /config` | Whether this deployment is a read-only demo |
 | `POST /evaluate` | Grade one response |
 | `POST /runs` | Run a dataset (replay, or live with `provider`, `prompt`, `repeats`) |
 | `GET /runs`, `GET /runs/{id}`, `DELETE /runs/{id}` | Runs |
@@ -374,6 +410,7 @@ app/
 ├── gate.py               # CI quality-gate rules
 ├── monitor.py            # live grading, rolling window, alerts, webhook
 ├── client.py             # drop-in client for production apps
+├── demo.py               # read-only demo mode: seed loading and export
 ├── provider.py           # provider interface, Mock, Ollama, OpenAI-compatible, judge
 ├── anthropic_provider.py # Claude via the official SDK (optional)
 ├── prompts.py            # versioned prompt templates
@@ -381,7 +418,8 @@ app/
 ├── dataset.py            # JSONL loader
 ├── schemas.py            # Pydantic models
 └── static/dashboard.html # dashboard (vanilla JS + SVG, no external assets)
-datasets/{v1,v2,live,bench}/    prompts/{v1,v2,v3}.txt    tests/    docs/images/    .github/workflows/ci.yml
+datasets/{v1,v2,live,bench}/    prompts/{v1,v2,v3}.txt    tests/    docs/    .github/workflows/ci.yml
+demo/seed.json    Dockerfile    scripts/deploy_huggingface.sh    deploy/huggingface/README.md
 ```
 
 ## Known limitations
@@ -392,7 +430,7 @@ datasets/{v1,v2,live,bench}/    prompts/{v1,v2,v3}.txt    tests/    docs/images/
 - **Judge scores are estimates** from another model, not ground truth.
 - **Statistics need samples.** Use `--repeats 5` or more for meaningful per-case significance. One attempt per case gives a plain PASS/FAIL comparison.
 - **SQLite and a single process.** Fine for a team tool or CI. A large production monitoring deployment would want Postgres and a queue.
-- **No authentication on the API.** Run it on a private network or behind a reverse proxy with auth.
+- **No authentication on the API.** Run it on a private network or behind a reverse proxy with auth. For public hosting, use `DEMO_MODE=true`, which makes it read-only.
 
 ## License
 
